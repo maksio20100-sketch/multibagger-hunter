@@ -30,3 +30,6 @@ dist/
 # Local SEC download cache and generated reports
 .sec_cache/
 reports/
+
+# Raw SEC evidence for the snapshot ledger (large; kept locally, fingerprints are committed)
+evidence/

@@ -1,0 +1,3 @@
+snapshot_id,started_utc,finished_utc,code_commit,code_dirty,tool,universe_id,tickers,sources,facts_added,facts_superseded,facts_removed,submissions_added
+20261124T195818Z,2026-11-24T19:58:18Z,2026-11-24T19:58:24Z,1214cc8,true,snapshot_ledger v0 (M0),m0-five-fixtures,AAPL;MSFT;NVDA;VRT;GOOGL,16,4876,0,0,471
+20261124T195832Z,2026-11-24T19:58:32Z,2026-11-24T19:58:37Z,1214cc8,true,snapshot_ledger v0 (M0),m0-five-fixtures,AAPL;MSFT;NVDA;VRT;GOOGL,16,0,0,0,0

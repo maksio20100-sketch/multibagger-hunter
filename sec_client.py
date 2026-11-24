@@ -14,12 +14,14 @@ import os
 import re
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import requests
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 COMPANYFACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
+SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
+SUBMISSIONS_FILE_URL = "https://data.sec.gov/submissions/{name}"  # older-history pages named inside the main file
 
 # At most ~6 requests per second (SEC allows 10). Being polite is cheap.
 MIN_SECONDS_BETWEEN_REQUESTS = 0.15
@@ -128,6 +130,22 @@ def fetch_json(url: str, user_agent: Optional[str] = None) -> Any:
 def fetch_text(url: str, user_agent: Optional[str] = None) -> str:
     """Download `url` as text (used to read filing documents for verification)."""
     return _get(url, user_agent).text
+
+
+# Response headers worth keeping as evidence. Request headers (which hold our
+# contact details) are deliberately never recorded.
+EVIDENCE_HEADERS = ("ETag", "Last-Modified", "Content-Type", "Date")
+
+
+def fetch_bytes(url: str, user_agent: Optional[str] = None) -> Tuple[bytes, int, Dict[str, str]]:
+    """Download `url` and return (exact content bytes, HTTP status, selected response headers).
+
+    Used by the snapshot ledger, which stores the bytes exactly as received so a
+    result can be reproduced later even if the SEC's live data changes.
+    """
+    response = _get(url, user_agent)
+    headers = {h: response.headers.get(h, "") for h in EVIDENCE_HEADERS}
+    return response.content, response.status_code, headers
 
 
 # ---------------------------------------------------------------------------

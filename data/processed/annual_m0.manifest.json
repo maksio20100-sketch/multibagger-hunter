@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "dataset": "annual_m0",
+  "mode": "latest_view (restated values, not point-in-time)",
+  "generated_utc": "2026-11-24T19:59:27Z",
+  "code_commit": "1214cc8",
+  "code_dirty": true,
+  "csv_file": "annual_m0.csv",
+  "csv_sha256": "20adf48b9a8bab15a588ff6f0f074e46c33e4c707da53514e2d3d3d280da95ed",
+  "rows": 50,
+  "columns": [
+    "ticker",
+    "cik",
+    "entity_name",
+    "fiscal_year",
+    "period_start",
+    "period_end",
+    "days",
+    "first_filed",
+    "filed",
+    "revenue",
+    "operating_income",
+    "operating_cash_flow",
+    "capex",
+    "diluted_shares",
+    "diluted_shares_adjusted",
+    "revenue_growth",
+    "operating_margin",
+    "free_cash_flow",
+    "notes"
+  ],
+  "tickers": [
+    "AAPL",
+    "GOOGL",
+    "MSFT",
+    "NVDA",
+    "VRT"
+  ],
+  "inputs": [
+    {
+      "ticker": "AAPL",
+      "cik": 320193,
+      "snapshot_id": "20261124T195832Z",
+      "companyfacts_sha256": "f085735b4d08fb116ade18d24247ffabe11df8eb52eae6556b165831f15ef1ad"
+    },
+    {
+      "ticker": "GOOGL",
+      "cik": 1652044,
+      "snapshot_id": "20261124T195832Z",
+      "companyfacts_sha256": "e4b7685f57b8d6fc9be74c23dc891dfd81de5716d0551338914385fa11bf43a6"
+    },
+    {
+      "ticker": "MSFT",
+      "cik": 789019,
+      "snapshot_id": "20261124T195832Z",
+      "companyfacts_sha256": "8c1903c041f5c27e86ed15f37debb1f41882b7904bba129ef9edc76478b1e8ea"
+    },
+    {
+      "ticker": "NVDA",
+      "cik": 1045810,
+      "snapshot_id": "20261124T195832Z",
+      "companyfacts_sha256": "19ef503a5770f5660964b3c3aea6937579d9b359da344afe6a9adf59c63d26ff"
+    },
+    {
+      "ticker": "VRT",
+      "cik": 1674101,
+      "snapshot_id": "20261124T195832Z",
+      "companyfacts_sha256": "0577f6f8237c923220fb909046a8354e87c0cecaa57b8a10245d02c31e80a263"
+    }
+  ]
+}
