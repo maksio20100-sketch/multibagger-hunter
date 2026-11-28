@@ -168,3 +168,15 @@ def test_preferred_or_preference_shares_do_not_count_as_common_even_when_worded_
     assert cp.parse_cover(only_preference).common is False
     mixed = only_pref.replace("Securities registered pursuant to Section 12(g)", "Shares, $0.10 par value ABC NYSE Section 12(g)")
     assert cp.parse_cover(mixed).common is True
+
+
+# A REAL cover (BorgWarner FY2025 10-K, excerpted): the filer's HTML splits words with stray spaces ("marke t").
+BORGWARNER = ("Yes ☐ No ☑ The aggregate marke t value of the voting common stock of the registrant held by stockholders (not including "
+              "voting common stock held by directors and executive officers of the registrant) on June 30, 2025 (the last business day of "
+              "the most recently completed second fiscal quarter) was approximately $ 7.2 billion. As of January 30, 2026, the registrant "
+              "had 207,048,768 shares o f voting common stock outstanding.")
+
+
+def test_real_cover_with_words_split_by_stray_spaces_is_read():
+    cover = cp.parse_cover(BORGWARNER)
+    assert cover.value == pytest.approx(7.2e9) and cover.measured == date(2025, 6, 30)

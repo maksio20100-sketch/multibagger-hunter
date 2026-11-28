@@ -36,6 +36,8 @@ COMMON_RE = re.compile(r"\b(common\s+(?:stock|shares)|ordinary\s+shares|class\s+
 PLAIN_SHARES_RE = re.compile(r"(?<!preferred\s)(?<!preference\s)\b(?:registered\s+)?shares,\s*(?:\$|US\$|CHF\s*)?[0-9.]+\s+(?:nominal|par)\s+value", re.I)
 # Some covers lose the dollar sign: "...of the registrant was 972,141,875 ." Accepted only as a fallback, and flagged (see Cover.bare)
 BARE_AMOUNT_RE = re.compile(r"\b(?:was|were|is|of)\s+(?:approximately\s+)?([0-9]{1,3}(?:,[0-9]{3})+)(?![0-9,])", re.I)
+# Some filers' HTML splits words with stray spaces ("aggregate marke t value"): allow one optional space inside each word
+AGGREGATE_RE = re.compile(r"\s+".join(r"\s?".join(word) for word in ("aggregate", "market", "value")), re.I)
 PER_SHARE_RE = re.compile(r"\s*(?:per\s+(?:common\s+)?share|a\s+share|/\s*share)\b", re.I)
 MARK = "☒☐☑□xXoO✓✔"  # check boxes appear as symbols, or as plain letters in some filings: "Yes o No x"
 CHECKED = "☒☑xX✓✔"
@@ -70,7 +72,7 @@ def _parse_date(match: "re.Match") -> Optional[date]:
 
 def parse_cover(text: str) -> Cover:
     cover = Cover()
-    phrase = re.search(r"aggregate\s+market\s+value", text, re.I)
+    phrase = AGGREGATE_RE.search(text)
     if phrase:
         window_start = max(0, phrase.start() - 150)
         # a per-share price ("$0.79 per share") is the stock price, not the float: skip it
