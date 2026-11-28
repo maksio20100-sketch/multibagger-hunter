@@ -180,3 +180,13 @@ BORGWARNER = ("Yes ☐ No ☑ The aggregate marke t value of the voting common s
 def test_real_cover_with_words_split_by_stray_spaces_is_read():
     cover = cp.parse_cover(BORGWARNER)
     assert cover.value == pytest.approx(7.2e9) and cover.measured == date(2025, 6, 30)
+
+
+# A REAL cover (Deere FY2025 10-K, excerpted): "aggregate quoted market price" instead of "aggregate market value".
+DEERE = ("The aggregate quoted market price of voting stock of the registrant held by non-affiliates at April 25, 2025, was "
+         "$ 124,313,866,554 . At November 28, 2025, 270,445,437 shares of common stock, $1 par value, of the registrant were outstanding.")
+
+
+def test_real_cover_worded_aggregate_quoted_market_price_is_read():
+    cover = cp.parse_cover(DEERE)
+    assert cover.value == 124_313_866_554 and cover.measured == date(2025, 4, 25)

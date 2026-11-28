@@ -37,7 +37,13 @@ PLAIN_SHARES_RE = re.compile(r"(?<!preferred\s)(?<!preference\s)\b(?:registered\
 # Some covers lose the dollar sign: "...of the registrant was 972,141,875 ." Accepted only as a fallback, and flagged (see Cover.bare)
 BARE_AMOUNT_RE = re.compile(r"\b(?:was|were|is|of)\s+(?:approximately\s+)?([0-9]{1,3}(?:,[0-9]{3})+)(?![0-9,])", re.I)
 # Some filers' HTML splits words with stray spaces ("aggregate marke t value"): allow one optional space inside each word
-AGGREGATE_RE = re.compile(r"\s+".join(r"\s?".join(word) for word in ("aggregate", "market", "value")), re.I)
+def _loose(word: str) -> str:
+    return r"\s?".join(word)
+
+
+# "aggregate market value", and the variant "aggregate quoted market price" (Deere)
+AGGREGATE_RE = re.compile(_loose("aggregate") + r"\s+(?:" + _loose("quoted") + r"\s+)?" + _loose("market") + r"\s+(?:" + _loose("value")
+                          + "|" + _loose("price") + ")", re.I)
 PER_SHARE_RE = re.compile(r"\s*(?:per\s+(?:common\s+)?share|a\s+share|/\s*share)\b", re.I)
 MARK = "☒☐☑□xXoO✓✔"  # check boxes appear as symbols, or as plain letters in some filings: "Yes o No x"
 CHECKED = "☒☑xX✓✔"
