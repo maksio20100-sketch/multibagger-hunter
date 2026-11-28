@@ -1,6 +1,6 @@
 # Multibagger Hunter: Architecture (Phase 3A, revised)
 
-**Status:** approved direction, M0 in progress. Last updated 2026-11-24.
+**Status:** approved direction; M0 experiments completed (see `M0_EXPERIMENTS.md`); M1 not started. Last updated 2026-11-24.
 **How to read this file:** sections 1–2 are *decisions*. Section 12 lists what is *still open*. Nothing in section 12
 may be treated as decided. Items marked **(unverified)** are claims we have not confirmed from a primary source.
 
@@ -64,7 +64,7 @@ It is used only to place companies into coarse size buckets. Buckets are labelle
    1. cheap check: has a company filed anything new?
    2. download only what changed, politely (identifying User-Agent, <=~6 requests/second)
    3. store the raw responses as EVIDENCE            -> evidence/        (local, git-ignored)
-   4. append every fact version to the LEDGER        -> data/ledger/     (small CSVs, committed)
+   4. append to the LEDGER (v2): new/changed fact versions, events, a capture log -> data/ledger_v2/ (small CSVs, committed)
    5. validate; quarantine any company that fails checks
    6. build the PROCESSED DATASET (+ manifest)       -> data/processed/  (small, committed)
       |
@@ -81,13 +81,27 @@ One shared prepared dataset serves any number of users at the same cost.
 | Layer | What it is | Size (M0 measurement, 5 companies) | In git? |
 |---|---|---|---|
 | **Evidence** | The exact bytes the SEC sent, gzip-compressed, named by SHA-256 fingerprint (identical content stored once) | 16 files, **1.6 MB** | **No** (local). Location for long-term archive is open: U3 |
-| **Ledger** | Append-only CSV history of every version of every SEC fact we use, plus filing records with SEC *acceptance timestamps* | 4,876 fact rows + 471 filing rows, 0.9 MB total (84–245 KB per company file) | Yes |
+| **Ledger (v2)** | Three kinds of append-only file: immutable fact/filing *versions*, an *events* log (only when something changed), and a *capture* log (what was observed in each snapshot). Filing records carry the SEC's *acceptance timestamps* | 4,876 fact + 471 filing versions = 0.86 MB; each snapshot appends about **1.1 KB per company** | Yes (`data/ledger_v2/`) |
 | **Processed dataset** | Output of the extraction code for the app to read, with a manifest (fingerprint, row count, inputs, code version) | 50 rows, 12 KB | Yes |
 | **Snapshots table** | One row per snapshot run: time, code commit, universe, counts | tiny | Yes |
 
-**Ledger rules (see `ledger.py`):** rows are never deleted. If the SEC later changes a past value, the old row is
-marked `superseded` and a new row is added. If a fact disappears, its row is marked `removed`. Each row records the
-snapshot it was first and last seen in. This is how we *detect* the SEC changing its own history.
+**Ledger v2 rules (see `ledger_v2.py`):** facts, state changes and observations are kept in *separate* append-only files.
+
+- `facts/` and `filings/`: one **immutable** row per version of a fact (or filing record), written once and never edited.
+  Each has a `version_id` (a fingerprint of its content, so an edited row is detected) and the snapshot it was first seen in.
+- `events.csv`: a row **only when something changes**: `superseded` (the SEC changed a value; points at the new version),
+  `removed`, `restored`, or `payload_changed` (descriptive tags). An unchanged fact writes nothing at all.
+- `captures.csv`: one row per company per snapshot, naming exactly which stored evidence files were read (their
+  fingerprints) and how many facts were observed. "We looked and nothing changed" lives here.
+- `snapshots.csv` and `sources.csv`: snapshot metadata (with honest code provenance) and the fingerprint of every SEC download.
+- **"Last seen" is not stored; it is derived.** A version still active was last seen in its company's latest capture; one
+  that ended was last seen in the capture before the event that ended it.
+- The state at **any past snapshot** can be rebuilt by replaying events, and checked against the stored SEC files
+  (`verify --deep`). A company that was not captured in a snapshot is never treated as having had facts removed.
+- **Why v2 replaced v0:** v0 stored "last seen" on every row, so a snapshot in which the SEC changed nothing rewrote
+  every row: 10,711 changed lines (1.71 MB of git diff) for five companies. v2 appends 22 lines (9.2 KB) for the same case.
+  The v0 files (`data/ledger/`) are kept untouched, frozen, for the audit trail; `ledger.py` remains for the migration and
+  its own tests.
 
 **What the ledger deliberately does not do (yet):** it records only the SEC concept names our extraction uses today
 (plus cover-page float and share count). Because the raw evidence is kept, later milestones can re-read old
@@ -198,7 +212,7 @@ eligibility result; extraction/concept-map/split-detection versions and the git 
 table; raw unadjusted prices plus corporate actions stored separately (private mode only); delisting dates and
 returns; every scanner run record; and a research ledger of every configuration tried.
 
-The M0 ledger already captures the first four on the five fixtures.
+The v2 ledger already captures the first four on the five fixtures, and can rebuild its state at every past snapshot.
 
 **Forward testing** is the primary validation: every run stores an immutable, timestamped snapshot that is evaluated
 1, 3 and 5 years later against a base rate (random companies in the same universe) and an equal-weight benchmark.
@@ -231,8 +245,8 @@ Third-party claims about Alpha Vantage, Alpaca, Sharadar and Stooq remain **(unv
 | GitHub Actions on public repos | Free for standard runners; jobs max 6 h; scheduled runs can be delayed or dropped under load | verified in GitHub docs, 2026-11-24 |
 | Scheduled workflows | **Disabled automatically after 60 days with no repository activity** in a public repo; what counts as activity is undefined; commits by the workflow's own token may not count | docs verified; keep-alive behaviour **unverified** (needs weeks) |
 | GitHub repository | Recommended ≤10 GB on disk; single objects recommended <1 MB, blocked at 100 MB; 6 pushes/minute | verified |
-| Streamlit Community Cloud | Memory ~690 MB–2.7 GB and CPU 0.078–2 cores *as of Feb 2024, may change without notice*; apps sleep after 12 h without traffic; redeploys on push (max 5/min); multiple apps per repo allowed | verified in docs; runtime file reads and concurrency not documented, M0 tests the former |
-| SEC access | 10 requests/second total, regardless of machine count; the SEC may block IP addresses; third parties claim cloud IP ranges were blocked in the past | official rule verified; **Actions access unverified until the M0 workflow runs** |
+| Streamlit Community Cloud | Memory ~690 MB–2.7 GB and CPU 0.078–2 cores *as of Feb 2024, may change without notice*; apps sleep after 12 h without traffic; redeploys on push (max 5/min); multiple apps per repo allowed | verified in docs. **Verified in M0:** a committed 11.7 KB dataset loads on Cloud, fingerprint matches, one disk read shared across visitors. Wake-from-sleep, data-only-push redeploy and concurrency not yet tested |
+| SEC access | 10 requests/second total, regardless of machine count; the SEC may block IP addresses; third parties claim cloud IP ranges were blocked in the past | official rule verified. **Verified from a GitHub-hosted runner:** M0 run #1, 6/6 requests HTTP 200 at 6.6 requests/second. One run only; long-run reliability unknown |
 
 Free operation is a target, not a guarantee. Any of these limits can change.
 
@@ -243,12 +257,17 @@ Free operation is a target, not a guarantee. Any of these limits can change.
 ```
 app.py                          live Streamlit app (unchanged by M0)
 sec_client.py, financials.py    SEC download + audited annual extraction (sec_client gained fetch_bytes in M0)
-ledger.py                       M0: snapshot ledger core (evidence store, append-only merge, verify)
+ledger.py                       LEGACY v0 ledger (frozen; evidence store + SEC-JSON readers reused by v2; kept for migration and its tests)
+ledger_v2.py                    v2 ledger: immutable versions + events + capture log, replay, verify (quick and deep)
+ledger_migration.py             verified, non-destructive v0 -> v2 migration
+provenance.py                   which code produced a result: source code vs generated data
 dataset_loader.py               M0: load + integrity-check a processed dataset
 experiments/m0_dataset_check.py M0: separate test page (not the live app)
-scripts/                        verify_filings.py (Phase 2), snapshot_ledger.py, build_m0_dataset.py, m0_sec_spike.py
+scripts/                        verify_filings.py (Phase 2), snapshot_ledger.py (v2), migrate_ledger_v2.py, build_m0_dataset.py, m0_sec_spike.py
 .github/workflows/              m0-sec-spike.yml (read-only, manual + weekly)
-data/ledger/, data/processed/   small committed data (see 3.1)
+data/ledger_v2/                 the live ledger (v2) + MIGRATION_REPORT.json
+data/ledger/                    legacy v0 ledger (frozen, untouched by the migration)
+data/processed/                 processed datasets (see 3.1)
 evidence/                       raw SEC bytes (local, git-ignored)
 tests/                          offline tests
 docs/                           this file and M0_EXPERIMENTS.md
@@ -260,9 +279,9 @@ docs/                           this file and M0_EXPERIMENTS.md
 
 | Milestone | Content | State |
 |---|---|---|
-| **M0** | Experiments: SEC access from GitHub Actions; Streamlit loading a committed dataset; snapshot ledger on five fixtures; scheduled-workflow limits documented | local parts done; two tests need the owner's action (see M0_EXPERIMENTS.md) |
+| **M0** | Experiments: SEC access from GitHub Actions; Streamlit loading a committed dataset; snapshot ledger on five fixtures; scheduled-workflow limits documented | **done**: both cloud experiments passed; the two design issues found (ledger churn U13, provenance flag U14) were fixed in M0 at the owner's request: ledger v2 + verified migration + corrected provenance |
 | M1 | Universe builder: filing-list crawl, eligibility, float buckets, frozen engineering universe | not started |
-| M2 | Pipeline, append-only facts ledger at scale, `as_of(date)` mode, incremental updates, quarantine, snapshots for the universe | not started |
+| M2 | Pipeline, the ledger at scale (v2 foundation exists; add incremental capture so companies are captured only when they file, U16), `as_of(date)` mode, quarantine, snapshots for the universe | not started |
 | M3 | Metric result types, then quarterly extraction (per-form concept resolution, direct/derived/TTM, reconciliation, audits) | not started |
 | M4 | Extended fields (net income, stock comp, buybacks, acquisitions, debt, cash, depreciation), each audited | not started |
 | M5 | Rule engine: gates, evidence tiers, ranking, strategy files | not started |
@@ -278,16 +297,22 @@ docs/                           this file and M0_EXPERIMENTS.md
 |---|---|---|
 | U1 | Approve the exact float bucket boundaries and the revenue floor in section 4 | Proposed above; must be approved before M1 is implemented |
 | U2 | Short-history track: entry thresholds, and whether a small recent-IPO sample belongs in the engineering test | A3 approves the concept, not the numbers |
-| U3 | Where to archive raw evidence long-term at $0 | M0 measured ~1.6 MB per 5 companies (~0.3 MB per company per change). 100 companies is roughly 35 MB per full snapshot. Options: commit it (fine at this size, grows with scale), GitHub release assets (size limits **(unverified)**), or owner-managed backups. Until decided it is local-only: **back it up** |
-| U4 | Can GitHub Actions reach the SEC without being blocked? | M0 workflow written; **awaiting the owner's run** |
+| U3 | Where to archive raw evidence long-term at $0 | M0 measured ~1.6 MB per 5 companies (~0.3 MB per company per change). 100 companies is roughly 35 MB per full snapshot. Options: commit it (fine at this size, grows with scale), GitHub release assets (size limits **(unverified)**), or owner-managed backups. **Interim:** local-only with the tested two-copy backup procedure in `M0_EXPERIMENTS.md` (`verify --evidence-dir ... --strict`) |
+| U4 | Can GitHub Actions reach the SEC without being blocked? | **Answered for one run: yes** (M0 run #1, 6/6 HTTP 200, 6.6 requests/second). Still open: whether it stays unblocked over weeks, since runners share changing addresses. The weekly scheduled run adds evidence |
 | U5 | Does the pipeline's own commit keep a scheduled workflow from being auto-disabled? | Needs weeks of observation; M0 adds a weekly run to observe |
-| U6 | Does Streamlit Cloud serve a committed dataset reliably, including after a data-only push? | Local checks passed; Cloud test **awaiting the owner** |
+| U6 | Does Streamlit Cloud serve a committed dataset reliably, including after a data-only push and after sleeping? | **Loading verified on Cloud.** Still untested: waking after 12 h asleep, and a push that changes only data (a stale-cache bug in the test page was found and fixed while planning this) |
 | U7 | Vendor permissions for any price access (public display, derived data, BYO key) | No vendor has been contacted |
 | U8 | Default ranking mode and the evidence-tier rule table | Decided in M5 |
 | U9 | Concept resolution rules per form and period type | Decided in M3 |
 | U10 | Point-in-time share-split handling without a paid corporate-actions feed | SEC-only split evidence arrives late; needs a design in M2 |
 | U11 | Whether old filings' acceptance timestamps are fully available for the whole universe | M0 captured them for the five fixtures only |
 | U12 | The size and cadence of the discovery universe and its re-freeze schedule | After the engineering universe works |
+| U13 | **RESOLVED 2026-11-24** (fixed in M0 at the owner's request, not deferred). Ledger churn | v2 format: immutable versions + events + capture log. **Measured:** a no-change snapshot used to rewrite 12 files / 10,711 lines (1.71 MB git diff); it now appends 22 lines to 3 files (9.2 KB), a 189x smaller diff, with 0 fact/filing/event files touched. Migration from v0 passed 44 checks including a deep cross-check against the stored SEC evidence; v0 was left untouched. Residual cost: see U16 |
+| U14 | **RESOLVED 2026-11-24.** Provenance flag | `provenance.py` sorts changed paths into source code / generated data / other and flags only *source* changes, listing the paths. Verified with real git, including the original bug case (a pipeline run that only changes data files). Old snapshots keep their legacy flag in its own column and read `unknown` where it said dirty. Residual: see U18 |
+| U15 | **Request pacing.** Our pacer allows ~6.7 requests/second; the SEC's limit (10/s) is shared by all machines | Observed 6.6/s from Actions. A multi-source pipeline needs one shared pacer, no parallel downloaders, and probably a lower ceiling |
+| U16 | **Observation logs still grow with (companies x snapshots)** | Measured 1,088 bytes appended per company per snapshot (captures 256 B, sources 764 B, snapshot row amortized). 100 companies is about 106 KB per snapshot, about 38 MB per year if captured *daily*; v0 would have been about 12 GB per year. Plan for M2: capture a company only when a new filing is detected, and consider compacting `sources.csv` |
+| U17 | **v0 retirement and what v0 could not record** | `data/ledger/` stays frozen (restored to its committed state, snapshots 1-2); an exact copy of v0 as it stood at migration (with snapshot 3) is kept outside the repository, verified by SHA-256; the owner decides when to retire v0 (it remains in git history). v2 was shown to work with v0 data deleted or replaced by garbage; one code dependency remains (`ledger_v2.py` imports helper functions from `ledger.py`) Not recoverable from v0, and recorded as such in `MIGRATION_REPORT.json`: history of descriptive-tag changes, and history of facts that vanished and returned (v0 showed them as simply active). In the actual data there were 0 such cases; the migration is built to *refuse* if the stored evidence ever contradicts the record, rather than guess |
+| U18 | **Provenance covers files, not the software environment** | The flag says whether source files differ from the commit; it does not record Python or library versions. Add a hash of the installed packages to snapshot and manifest records in M2 |
 
 ---
 

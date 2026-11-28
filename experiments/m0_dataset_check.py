@@ -34,9 +34,10 @@ def counters() -> dict:
 
 
 @st.cache_data(ttl=3600, show_spinner="Reading dataset from disk...")
-def load(path_text: str, mtime_ns: int, size: int):
-    """Cached load. The file's modified-time and size are part of the cache key, so replacing
-    the file (for example after a new commit is deployed) forces a fresh, verified read."""
+def load(path_text: str, csv_mtime_ns: int, csv_size: int, manifest_mtime_ns: int, manifest_size: int):
+    """Cached load. The modified-time and size of BOTH the CSV and its manifest are part of the
+    cache key, so replacing either one (for example after a data-only commit is deployed) forces
+    a fresh, verified read. (Keying on the CSV alone would keep showing an old manifest.)"""
     counters()["disk_loads"] += 1
     return dataset_loader.load_verified_dataset(Path(path_text))
 
@@ -50,9 +51,10 @@ st.session_state["views"] = st.session_state.get("views", 0) + 1
 started = time.perf_counter()
 try:
     stat = DATASET.stat()
-    loaded = load(str(DATASET), stat.st_mtime_ns, stat.st_size)
+    mstat = dataset_loader.manifest_path_for(DATASET).stat()
+    loaded = load(str(DATASET), stat.st_mtime_ns, stat.st_size, mstat.st_mtime_ns, mstat.st_size)
 except FileNotFoundError:
-    st.error("Dataset file not found in the repository checkout.")
+    st.error("Dataset file or manifest not found in the repository checkout.")
     st.stop()
 except dataset_loader.DatasetError as exc:
     st.error(f"Dataset check FAILED: {exc}")
@@ -75,7 +77,8 @@ recomputed = dataset_loader.sha256_file(DATASET)
 st.write(f"Fingerprint (SHA-256, first 16 characters): `{recomputed[:16]}`")
 st.write(f"Recomputed fingerprint equals the manifest: **{recomputed == loaded.manifest['csv_sha256']}**")
 st.write(f"Built {generated:%Y-%m-%d %H:%M} UTC ({age_days} days ago) from code commit "
-         f"`{loaded.manifest['code_commit']}` (uncommitted edits at build time: {loaded.manifest['code_dirty']}).")
+         f"`{loaded.manifest['code_commit']}` (uncommitted SOURCE-CODE edits at build time: "
+         f"{'unknown' if loaded.manifest['code_dirty'] is None else loaded.manifest['code_dirty']}).")
 st.write(f"Dataset mode: {loaded.manifest['mode']}")
 
 st.markdown("#### Reliability facts")

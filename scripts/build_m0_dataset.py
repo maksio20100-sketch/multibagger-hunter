@@ -2,7 +2,7 @@
 
     python scripts/build_m0_dataset.py
 
-Reads the newest snapshot's stored SEC files (evidence/, local), runs the existing audited
+Reads the newest snapshot's stored SEC files (evidence/, local; found through data/ledger_v2/sources.csv), runs the existing audited
 extraction (financials.build_annual_result), and writes:
     data/processed/annual_m0.csv            the annual tables for the five fixture companies
     data/processed/annual_m0.manifest.json  its receipt (fingerprint, row count, inputs, code version)
@@ -25,23 +25,13 @@ import pandas as pd  # noqa: E402
 
 import dataset_loader  # noqa: E402
 import financials  # noqa: E402
-import ledger  # noqa: E402
+import ledger  # noqa: E402  (evidence-store helpers, shared with the v2 ledger)
+import provenance  # noqa: E402
 
-LEDGER_DIR = ROOT / "data" / "ledger"
+LEDGER_DIR = ROOT / "data" / "ledger_v2"
 EVIDENCE_DIR = ROOT / "evidence"
 OUT_DIR = ROOT / "data" / "processed"
 CSV_NAME = "annual_m0.csv"
-
-
-def git_info() -> tuple:
-    try:
-        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
-                                text=True, check=True).stdout.strip()
-        dirty = bool(subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True,
-                                    text=True, check=True).stdout.strip())
-        return commit, dirty
-    except Exception:
-        return "unknown", False
 
 
 def main() -> None:
@@ -70,14 +60,19 @@ def main() -> None:
     csv_path = OUT_DIR / CSV_NAME
     frame.to_csv(csv_path, index=False, lineterminator="\n")
 
-    commit, dirty = git_info()
+    prov = provenance.git_provenance(ROOT)
     manifest = {
         "schema_version": 1,
         "dataset": "annual_m0",
         "mode": "latest_view (restated values, not point-in-time)",
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "code_commit": commit,
-        "code_dirty": dirty,
+        "code_commit": prov.commit,
+        # True only if SOURCE CODE differs from the commit. Changes to generated data (data/, evidence/) and to
+        # docs/tests are deliberately not counted; see provenance.py.
+        "code_dirty": prov.source_dirty,
+        "source_dirty_paths": prov.source_dirty_paths[:provenance.MAX_PATHS_RECORDED],
+        "data_dirty": prov.data_dirty,
+        "provenance_basis": "source_files_only",
         "csv_file": CSV_NAME,
         "csv_sha256": dataset_loader.sha256_file(csv_path),
         "rows": len(frame),
