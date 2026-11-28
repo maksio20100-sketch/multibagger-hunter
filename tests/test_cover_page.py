@@ -126,3 +126,23 @@ def test_a_cover_that_only_states_a_per_share_price_is_UNPARSED_not_mistaken_for
     cover = cp.parse_cover("As of June 30, 2025, the aggregate market value held by non-affiliates, at $0.79 per share, was not computed.")
     assert cover.value is None
     assert cp.verify_float(155_602_776.0, date(2025, 6, 30), cover).status == "UNPARSED"
+
+
+# A REAL cover (Neogen FY2026 10-K, excerpted): the dollar sign is missing from the float amount.
+NEOGEN = ("Indicate by check mark whether the registrant is a shell company (as defined in Rule 12b-2 of the Act). Yes ☐ No ☒ Based on the "
+          "closing sale price on November 30, 2025 the aggregate market value of the voting stock held by non-affiliates of the registrant "
+          "was 972,141,875 . For these purposes, the registrant considers its Directors and executive officers to be its only affiliates. "
+          "The number of outstanding shares of the registrant's Common Stock was 218,056,016 on June 30, 2026.")
+
+
+def test_real_cover_without_a_dollar_sign_is_read_and_flagged_as_bare():
+    cover = cp.parse_cover(NEOGEN)
+    assert cover.value == 972_141_875 and cover.measured == date(2025, 11, 30) and cover.bare is True
+    assert cp.verify_float(972_141_875.0, date(2025, 11, 30), cover).status == "VERIFIED"
+
+
+def test_a_disagreement_on_a_bare_amount_is_UNPARSED_never_an_exclusion():
+    cover = cp.parse_cover(NEOGEN)
+    result = cp.verify_float(972_141.0, date(2025, 11, 30), cover)  # e.g. the cover might be in thousands: unit not certain
+    assert result.status == "UNPARSED"
+    assert cp.parse_cover(AAPL).bare is False  # amounts with a $ sign are unaffected

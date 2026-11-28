@@ -32,6 +32,8 @@ DATE_RE = re.compile(r"\b(" + "|".join(m.capitalize() for m in MONTHS) + r")\s+(
 AMOUNT_RE = re.compile(r"\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(trillion|billion|million|thousand)?", re.I)
 UNITS = {"trillion": 1e12, "billion": 1e9, "million": 1e6, "thousand": 1e3, None: 1.0}
 COMMON_RE = re.compile(r"\b(common\s+(?:stock|shares)|ordinary\s+shares|class\s+[a-z]\s+common)", re.I)
+# Some covers lose the dollar sign: "...of the registrant was 972,141,875 ." Accepted only as a fallback, and flagged (see Cover.bare)
+BARE_AMOUNT_RE = re.compile(r"\b(?:was|were|is|of)\s+(?:approximately\s+)?([0-9]{1,3}(?:,[0-9]{3})+)(?![0-9,])", re.I)
 PER_SHARE_RE = re.compile(r"\s*(?:per\s+(?:common\s+)?share|a\s+share|/\s*share)\b", re.I)
 MARK = "☒☐☑□xXoO✓✔"  # check boxes appear as symbols, or as plain letters in some filings: "Yes o No x"
 CHECKED = "☒☑xX✓✔"
@@ -52,6 +54,7 @@ class Cover:
     measured: Optional[date] = None
     shell: Optional[bool] = None  # True / False from the check box, None if it could not be read
     security_titles: str = ""
+    bare: bool = False  # True when the amount was read without a "$" sign: weaker evidence, never used to EXCLUDE a company
     common: Optional[bool] = None  # True = a common-stock class is registered; False = only other classes; None = unknown
 
 
@@ -70,6 +73,16 @@ def parse_cover(text: str) -> Cover:
         # a per-share price ("$0.79 per share") is the stock price, not the float: skip it
         amount = next((a for a in AMOUNT_RE.finditer(text, phrase.start(), phrase.start() + 1200)
                        if not PER_SHARE_RE.match(text, a.end())), None)
+        bare = None if amount else BARE_AMOUNT_RE.search(text, phrase.start(), phrase.start() + 1200)
+        if bare:
+            cover.value, cover.precision, cover.bare = float(bare.group(1).replace(",", "")), 1.0, True
+            cover.value_text = bare.group(1)
+            for _, m in sorted([(abs(m.start() - phrase.start()), m) for m in DATE_RE.finditer(text, window_start, bare.end() + 250)],
+                               key=lambda c: c[0]):
+                parsed = _parse_date(m)
+                if parsed:
+                    cover.measured = parsed
+                    break
         if amount:
             number, unit = amount.group(1), (amount.group(2) or "").lower() or None
             decimals = len(number.split(".")[1]) if "." in number else 0
@@ -109,6 +122,10 @@ def verify_float(tag_value: float, tag_end: date, cover: Cover, rel_tol: float =
     if cover.value is None or cover.measured is None:
         return FloatVerification("UNPARSED", "the cover page amount or its date could not be read", cover.value, cover.measured)
     tolerance = max(0.5 * (cover.precision or 1.0), rel_tol * cover.value)
+    if abs(tag_value - cover.value) > tolerance and cover.bare:
+        # without a "$" sign the unit is not certain (dollars? thousands?): a disagreement is not enough to exclude. Stop and look.
+        return FloatVerification("UNPARSED", f"the cover amount {cover.value_text} has no $ sign and differs from the tagged "
+                                 f"{tag_value:,.0f}; unit uncertain", cover.value, cover.measured)
     if abs(tag_value - cover.value) > tolerance:
         ratio = tag_value / cover.value if cover.value else float("inf")
         scale = " (looks like a SCALING error: off by a power of 1,000)" if any(
