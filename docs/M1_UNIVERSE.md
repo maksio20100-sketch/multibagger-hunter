@@ -149,3 +149,28 @@ plausible float $1M to $6T; 16-quarter frame look-back; NYSE and Nasdaq; at leas
 
 **Any change to this file, even a one-line edit, changes the hash, and the stored inputs were collected under this hash.** The tool refuses to reuse them under a different config (re-collecting would take about 20 minutes).
 
+
+## 8. Final draw (executed 2026-11-28, approved by the owner)
+
+Result: 100 companies selected (micro 10, small 35, mid 35, large 20), 40 rejected, 0 unresolved; 140 examined; 266 SEC requests (152 company facts, 114 cover pages), all successful.
+Files in `data/universe/engineering_v1/`: `universe.csv` (the selection), `draw_decisions.csv` (every decision, including rejections, with its evidence details), `run_record.json`
+(config hash, input fingerprint, seed, code commit), `verification/` (independent re-check, the superseded draws kept for the record). Produced by code commit `0353953` from the frozen config, seed and inputs.
+
+**The draw needed parser and reader fixes while running.** Each was a separate commit with regression tests built from the real cover wording; none changed the configuration, seed, thresholds or eligibility rules:
+`6cae9dd` (Ring Energy: "registered under", letter check boxes, per-share price read as the float), `18016c3` (Neogen: float printed without a "$"; can confirm, never exclude),
+`3e19e51` (Transocean: "Shares, $0.10 par value"), `669e578` (BorgWarner: words split by stray spaces), `754bc84` (Deere: "aggregate quoted market price"),
+`951773e` and `c180614` (covers that name the float day without a date: see below), `6d109ed` (audit of nine wrongly excluded float "mismatches", wrong measurement dates, unread shell boxes),
+`0353953` (Meritage Homes: `HomeBuildingRevenue`; unrecognised revenue-like concepts now stop the draw instead of excluding for "no revenue").
+
+**Float date when the cover names the day but gives no date (decision of the owner).** The date is the end of the company's fiscal Q2, taken from its own us-gaap facts in its second-quarter 10-Q filings
+(never from the tag; dei share-count dates are ignored), then the last weekday on or before it. Statuses: `VERIFIED_DATE_DERIVED` (the tag equals it) and `VERIFIED_DATE_DERIVED_CORRECTED` (the tag differs and is
+replaced). Both require a matching dollar amount on the cover and the second-quarter wording; otherwise the candidate stays UNRESOLVED and the draw stops. In the selection: 5 confirmed, 1 corrected (Urban Outfitters,
+tagged 2026-07-31, a date after its own filing). The float tier follows any corrected date.
+
+**Verification.** All 100 selected pass an independent re-check that shares no code with the draw; the 37 revenue-based rejections were re-checked the same way. An offline replay in a clean clone from the backup
+evidence, with network access blocked, reproduced `universe.csv` and `draw_decisions.csv` byte for byte. Both evidence backups hold the 3,508 files and pass the strict checks.
+
+**Known limitations and judgment calls.** Float is a size proxy and 84 of 100 floats are AGING (none STALE). LP common units (Kimbell, Suburban Propane) and American depositary shares (Amarin) are excluded as not
+common stock. TG Therapeutics is excluded because its cover states a 2024 measurement date (possibly a company typo, not confirmed). The revenue shown in `universe.csv` is the first standard concept and can be a component
+of total revenue (Harley-Davidson, Sarepta); it is used only for the $100M floor and the history count, and period counts can understate history. 11 selected companies use the default industry group, 4 have a float that may
+cover one share class, 4 take their float from an amended filing. Covers of candidates the draw never examined were not read.

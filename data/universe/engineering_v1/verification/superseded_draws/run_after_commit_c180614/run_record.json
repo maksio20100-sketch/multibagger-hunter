@@ -1,0 +1,32 @@
+{
+  "as_of_date": "2026-11-28",
+  "blocked_on": null,
+  "candidates_examined": 142,
+  "code": {
+    "code_commit": "c180614",
+    "data_dirty": "true",
+    "dirty_basis": "source_files_only",
+    "source_dirty": "false",
+    "source_dirty_paths": ""
+  },
+  "complete": true,
+  "config_sha256": "547ebeed6d468573af3de476e47256816a9e96805169273f2c1780965da0b8e4",
+  "created_utc": "2026-11-28T22:55:47Z",
+  "input_manifest_fingerprint": "4eb3f02be03fa8a496a7ee9e94cda26e413a6d1ba76e4c3634784526f5274227",
+  "network_requests_this_run": 0,
+  "outcomes": {
+    "ACCEPT": 100,
+    "EXCLUDE": 42
+  },
+  "purpose_statement": "A stratified ENGINEERING TEST SAMPLE for exercising the data pipeline across sizes and industries. It is NOT a statistically representative universe, and it must not be used as a backtesting universe or to draw performance conclusions.",
+  "reproduction": "Re-run `draw --offline` against the stored evidence and the same config: the result must be byte-identical.",
+  "seed": "multibagger-engineering-universe-v1",
+  "selected_by_bucket": {
+    "large": 20,
+    "micro": 10,
+    "mid": 35,
+    "small": 35
+  },
+  "shortfalls": [],
+  "universe_id": "engineering_v1"
+}
