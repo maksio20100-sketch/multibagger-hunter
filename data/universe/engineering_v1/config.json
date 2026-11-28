@@ -1,0 +1,257 @@
+{
+  "as_of_date": "2026-11-28",
+  "buckets": [
+    {
+      "max_usd": 300000000,
+      "min_usd": 50000000,
+      "name": "micro",
+      "quota": 10
+    },
+    {
+      "max_usd": 2000000000,
+      "min_usd": 300000000,
+      "name": "small",
+      "quota": 35
+    },
+    {
+      "max_usd": 10000000000,
+      "min_usd": 2000000000,
+      "name": "mid",
+      "quota": 35
+    },
+    {
+      "max_usd": null,
+      "min_usd": 10000000000,
+      "name": "large",
+      "quota": 20
+    }
+  ],
+  "default_group": "G9",
+  "eligibility": {
+    "exchanges": [
+      "NYSE",
+      "Nasdaq"
+    ],
+    "min_annual_periods": 3,
+    "min_annual_revenue_usd": 100000000
+  },
+  "excluded_sic_ranges": [
+    {
+      "from": 6000,
+      "reason": "SIC_FINANCIAL_REAL_ESTATE_SPAC",
+      "to": 6799
+    },
+    {
+      "from": 4900,
+      "reason": "SIC_UTILITY",
+      "to": 4949
+    },
+    {
+      "from": 4991,
+      "reason": "SIC_UTILITY",
+      "to": 4991
+    },
+    {
+      "from": 9995,
+      "reason": "SIC_NON_OPERATING",
+      "to": 9995
+    }
+  ],
+  "float": {
+    "aging_max_days": 600,
+    "cover_relative_tolerance": 0.001,
+    "current_max_days": 450,
+    "frames_lookback_quarters": 16,
+    "plausible_max_usd": 6000000000000,
+    "plausible_min_usd": 1000000
+  },
+  "group_priority_note": "Groups are tested in the order listed (first match wins), so Healthcare is tested before Industrials and Consumer to claim medical wholesale/retail codes. G9 is the catch-all.",
+  "industry_groups": [
+    {
+      "id": "G1",
+      "name": "Energy & mining",
+      "sic_ranges": [
+        [
+          1000,
+          1499
+        ],
+        [
+          2900,
+          2999
+        ]
+      ]
+    },
+    {
+      "id": "G2",
+      "name": "Materials & chemicals",
+      "sic_ranges": [
+        [
+          2400,
+          2499
+        ],
+        [
+          2600,
+          2699
+        ],
+        [
+          2800,
+          2829
+        ],
+        [
+          2840,
+          2899
+        ],
+        [
+          3000,
+          3099
+        ],
+        [
+          3200,
+          3399
+        ]
+      ]
+    },
+    {
+      "id": "G6",
+      "name": "Healthcare",
+      "sic_ranges": [
+        [
+          2830,
+          2839
+        ],
+        [
+          3840,
+          3859
+        ],
+        [
+          5047,
+          5047
+        ],
+        [
+          5122,
+          5122
+        ],
+        [
+          5912,
+          5912
+        ],
+        [
+          8000,
+          8099
+        ]
+      ]
+    },
+    {
+      "id": "G4",
+      "name": "Technology hardware & electronics",
+      "sic_ranges": [
+        [
+          3570,
+          3579
+        ],
+        [
+          3600,
+          3699
+        ],
+        [
+          3810,
+          3829
+        ],
+        [
+          3860,
+          3879
+        ]
+      ]
+    },
+    {
+      "id": "G3",
+      "name": "Industrials & construction",
+      "sic_ranges": [
+        [
+          1500,
+          1799
+        ],
+        [
+          3400,
+          3569
+        ],
+        [
+          3580,
+          3599
+        ],
+        [
+          3700,
+          3799
+        ],
+        [
+          5000,
+          5099
+        ]
+      ]
+    },
+    {
+      "id": "G5",
+      "name": "Consumer goods & retail",
+      "sic_ranges": [
+        [
+          2000,
+          2399
+        ],
+        [
+          2500,
+          2599
+        ],
+        [
+          3100,
+          3199
+        ],
+        [
+          3900,
+          3999
+        ],
+        [
+          5100,
+          5999
+        ]
+      ]
+    },
+    {
+      "id": "G7",
+      "name": "Software, internet & IT services",
+      "sic_ranges": [
+        [
+          7370,
+          7379
+        ]
+      ]
+    },
+    {
+      "id": "G8",
+      "name": "Transportation, telecom & media",
+      "sic_ranges": [
+        [
+          2700,
+          2799
+        ],
+        [
+          4000,
+          4899
+        ],
+        [
+          7810,
+          7841
+        ]
+      ]
+    },
+    {
+      "id": "G9",
+      "name": "Other services & unmapped",
+      "sic_ranges": []
+    }
+  ],
+  "manual_resolutions": {},
+  "purpose_statement": "A stratified ENGINEERING TEST SAMPLE for exercising the data pipeline across sizes and industries. It is NOT a statistically representative universe, and it must not be used as a backtesting universe or to draw performance conclusions.",
+  "seed": "multibagger-engineering-universe-v1",
+  "size_proxy": "SEC dei:EntityPublicFloat: the market value of shares held by NON-AFFILIATES on the last business day of the company's second fiscal quarter. It is NOT market capitalization.",
+  "universe_id": "engineering_v1"
+}
