@@ -1,0 +1,266 @@
+{
+  "captures_reconstructed": 15,
+  "checks": [
+    {
+      "check": "facts CIK0000320193: same records",
+      "detail": "v0 1240 rows, v2 1240 rows",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0000320193: first-seen and descriptive fields preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0000320193: status preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0000320193: derived last-seen equals v0 last-seen",
+      "detail": "derived from the capture log",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0000789019: same records",
+      "detail": "v0 1432 rows, v2 1432 rows",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0000789019: first-seen and descriptive fields preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0000789019: status preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0000789019: derived last-seen equals v0 last-seen",
+      "detail": "derived from the capture log",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001045810: same records",
+      "detail": "v0 1128 rows, v2 1128 rows",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001045810: first-seen and descriptive fields preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001045810: status preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001045810: derived last-seen equals v0 last-seen",
+      "detail": "derived from the capture log",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001652044: same records",
+      "detail": "v0 592 rows, v2 592 rows",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001652044: first-seen and descriptive fields preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001652044: status preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001652044: derived last-seen equals v0 last-seen",
+      "detail": "derived from the capture log",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001674101: same records",
+      "detail": "v0 484 rows, v2 484 rows",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001674101: first-seen and descriptive fields preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001674101: status preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "facts CIK0001674101: derived last-seen equals v0 last-seen",
+      "detail": "derived from the capture log",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0000320193: same records",
+      "detail": "v0 135 rows, v2 135 rows",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0000320193: first-seen and descriptive fields preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0000320193: status preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0000320193: derived last-seen equals v0 last-seen",
+      "detail": "derived from the capture log",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0000789019: same records",
+      "detail": "v0 138 rows, v2 138 rows",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0000789019: first-seen and descriptive fields preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0000789019: status preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0000789019: derived last-seen equals v0 last-seen",
+      "detail": "derived from the capture log",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001045810: same records",
+      "detail": "v0 116 rows, v2 116 rows",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001045810: first-seen and descriptive fields preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001045810: status preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001045810: derived last-seen equals v0 last-seen",
+      "detail": "derived from the capture log",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001652044: same records",
+      "detail": "v0 47 rows, v2 47 rows",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001652044: first-seen and descriptive fields preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001652044: status preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001652044: derived last-seen equals v0 last-seen",
+      "detail": "derived from the capture log",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001674101: same records",
+      "detail": "v0 35 rows, v2 35 rows",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001674101: first-seen and descriptive fields preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001674101: status preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "filings CIK0001674101: derived last-seen equals v0 last-seen",
+      "detail": "derived from the capture log",
+      "passed": true
+    },
+    {
+      "check": "sources.csv identical (all evidence fingerprints preserved)",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "every v0 snapshot row preserved",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "per-snapshot added counts agree with v0's own totals",
+      "detail": "",
+      "passed": true
+    },
+    {
+      "check": "v2 ledger passes its own integrity checks and the deep evidence cross-check",
+      "detail": "",
+      "passed": true
+    }
+  ],
+  "checks_passed": 44,
+  "deep_check": "complete",
+  "events_reconstructed": 0,
+  "from_format": 0,
+  "integrity_counts": {
+    "captures": 15,
+    "deep_matches": 30,
+    "evidence_verified": 48,
+    "facts_versions": 4876,
+    "filings_versions": 471
+  },
+  "migrated_utc": "2026-11-24T20:53:56Z",
+  "not_recoverable_from_v0": [
+    "history of descriptive-field changes (v0 kept only the latest values)",
+    "history of facts that disappeared and returned (v0 showed them as simply active)",
+    "per-snapshot restored / payload-changed counts (recorded as 0)"
+  ],
+  "records_migrated": {
+    "facts": 4876,
+    "filings": 471
+  },
+  "snapshots": [
+    "20261124T195818Z",
+    "20261124T195832Z",
+    "20261124T203328Z"
+  ],
+  "to_format": 2,
+  "v0_file_sha256": {
+    "facts/CIK0000320193.csv": "498d1bf3d23f90f992d692914b1f9504306f3189c78eb9e59694b44b356036aa",
+    "facts/CIK0000789019.csv": "736f5fb3b2a983e8079f52120172f1b6ce263c889092452db986fad1c2612562",
+    "facts/CIK0001045810.csv": "658a12e2e1eb9d007760cddf4f2ef88e6ce6ec52cc375ea49d16ed29d1dce848",
+    "facts/CIK0001652044.csv": "5136a4506fe932178b80db37946f8256ac97cdd1937fdca1f4d852545a31a333",
+    "facts/CIK0001674101.csv": "75e5d912f9f2affa16f4b991e56090c0dae416fee3a972e2a2ecf1168a072684",
+    "snapshots.csv": "ebdac006ff89bc51a7ca02191da3e83dff21bf889cdd90327c9b9f637cb357da",
+    "sources.csv": "5b408a365177dfa4ff0996e3589ef78e6135e6d8e6175ce1ae8f76b8b8e42a03",
+    "submissions/CIK0000320193.csv": "e6f1704fe385af00c52c9f03e2e56e410f1e5ac4f64d776b4279acf70ace3d05",
+    "submissions/CIK0000789019.csv": "37365242fd16a4a7b037c885cd7a5d10a94b6234d711de00cba6995c1f65ba5d",
+    "submissions/CIK0001045810.csv": "6a7deab2fd074e151f60cc31c126b9297ca4a385d5be3ec7920ce70104aba641",
+    "submissions/CIK0001652044.csv": "3ada9f30f713267663783bb595fcd03587a45b5494cb4fab6f0f384b0e22db32",
+    "submissions/CIK0001674101.csv": "bc34401526d9c7437562e0159a7adb82c1c3fd9e9d916c60a87555af5a696ac7"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "append_only_files": [
+    "snapshots.csv",
+    "sources.csv",
+    "captures.csv",
+    "events.csv",
+    "facts/*.csv",
+    "filings/*.csv"
+  ],
+  "created_utc": "2026-11-24T20:53:56Z",
+  "format_version": 2,
+  "migrated_from": {
+    "file_sha256": {
+      "facts/CIK0000320193.csv": "498d1bf3d23f90f992d692914b1f9504306f3189c78eb9e59694b44b356036aa",
+      "facts/CIK0000789019.csv": "736f5fb3b2a983e8079f52120172f1b6ce263c889092452db986fad1c2612562",
+      "facts/CIK0001045810.csv": "658a12e2e1eb9d007760cddf4f2ef88e6ce6ec52cc375ea49d16ed29d1dce848",
+      "facts/CIK0001652044.csv": "5136a4506fe932178b80db37946f8256ac97cdd1937fdca1f4d852545a31a333",
+      "facts/CIK0001674101.csv": "75e5d912f9f2affa16f4b991e56090c0dae416fee3a972e2a2ecf1168a072684",
+      "snapshots.csv": "ebdac006ff89bc51a7ca02191da3e83dff21bf889cdd90327c9b9f637cb357da",
+      "sources.csv": "5b408a365177dfa4ff0996e3589ef78e6135e6d8e6175ce1ae8f76b8b8e42a03",
+      "submissions/CIK0000320193.csv": "e6f1704fe385af00c52c9f03e2e56e410f1e5ac4f64d776b4279acf70ace3d05",
+      "submissions/CIK0000789019.csv": "37365242fd16a4a7b037c885cd7a5d10a94b6234d711de00cba6995c1f65ba5d",
+      "submissions/CIK0001045810.csv": "6a7deab2fd074e151f60cc31c126b9297ca4a385d5be3ec7920ce70104aba641",
+      "submissions/CIK0001652044.csv": "3ada9f30f713267663783bb595fcd03587a45b5494cb4fab6f0f384b0e22db32",
+      "submissions/CIK0001674101.csv": "bc34401526d9c7437562e0159a7adb82c1c3fd9e9d916c60a87555af5a696ac7"
+    },
+    "format_version": 0,
+    "snapshots": [
+      "20261124T195818Z",
+      "20261124T195832Z",
+      "20261124T203328Z"
+    ]
+  }
+}
