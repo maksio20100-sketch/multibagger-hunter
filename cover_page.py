@@ -1,0 +1,117 @@
+"""Read the cover page of a 10-K and check the structured public-float data against what the company actually wrote.
+
+WHY (the SEC's July 2025 notice on public-float tagging errors)
+---------------------------------------------------------------
+The SEC found two recurring errors in the structured (XBRL) public-float data:
+  * SCALING errors: a cover page says "$78 million" but the tagged value is 78.
+  * MEASUREMENT-DATE errors: the float is tagged with the fiscal-year-end date, although the cover page says it was
+    measured on the last business day of the second fiscal quarter.
+Matching one structured source against another (frames vs company facts) cannot find these: both carry the same tag.
+This module reads the human-readable cover page, which is the actual disclosure.
+
+It also reads two other cover-page facts needed for eligibility: the "shell company" check box, and the class of
+security registered under Section 12(b) (we want common stock, not only preferred shares, units, warrants or notes).
+
+Cover pages are written many ways. Real examples handled (from our own five audited 10-Ks):
+    "was approximately $ 3,647,099,000,000 ."     exact dollars
+    "was $ 3.6 trillion based on the closing ..."  rounded, with a unit word
+    "As of December 31, 2025, the aggregate market value ..."   date BEFORE the amount
+    "as of June 30, 2025 (the last business day ...) was approximately $ 48,225,235,174"   date AFTER the phrase
+"""
+
+import html
+import re
+from dataclasses import dataclass
+from datetime import date
+from typing import Optional
+
+MONTHS = {m: i for i, m in enumerate(
+    ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+     "december"], start=1)}
+DATE_RE = re.compile(r"\b(" + "|".join(m.capitalize() for m in MONTHS) + r")\s+(\d{1,2}),?\s+(\d{4})\b", re.I)
+AMOUNT_RE = re.compile(r"\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(trillion|billion|million|thousand)?", re.I)
+UNITS = {"trillion": 1e12, "billion": 1e9, "million": 1e6, "thousand": 1e3, None: 1.0}
+COMMON_RE = re.compile(r"\b(common\s+(?:stock|shares)|ordinary\s+shares|class\s+[a-z]\s+common)", re.I)
+NOT_COMMON_HINT_RE = re.compile(r"\b(preferred|notes?|warrants?|units?|debentures?|depositary)\b", re.I)
+
+
+def html_to_text(raw: str) -> str:
+    raw = re.sub(r"<(script|style)\b.*?</\1>", " ", raw, flags=re.S | re.I)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", raw)).replace("\xa0", " ")
+    return re.sub(r"\s+", " ", text)
+
+
+@dataclass
+class Cover:
+    value: Optional[float] = None  # the float in US dollars, exactly as the cover states it
+    value_text: str = ""
+    precision: Optional[float] = None  # the smallest unit the cover states (1 for exact dollars, 1e11 for "4.0 trillion")
+    measured: Optional[date] = None
+    shell: Optional[bool] = None  # True / False from the check box, None if it could not be read
+    security_titles: str = ""
+    common: Optional[bool] = None  # True = a common-stock class is registered; False = only other classes; None = unknown
+
+
+def _parse_date(match: "re.Match") -> Optional[date]:
+    try:
+        return date(int(match.group(3)), MONTHS[match.group(1).lower()], int(match.group(2)))
+    except ValueError:
+        return None
+
+
+def parse_cover(text: str) -> Cover:
+    cover = Cover()
+    phrase = re.search(r"aggregate\s+market\s+value", text, re.I)
+    if phrase:
+        window_start = max(0, phrase.start() - 150)
+        amount = next((a for a in AMOUNT_RE.finditer(text, phrase.start(), phrase.start() + 1200)), None)
+        if amount:
+            number, unit = amount.group(1), (amount.group(2) or "").lower() or None
+            decimals = len(number.split(".")[1]) if "." in number else 0
+            cover.value = float(number.replace(",", "")) * UNITS[unit]
+            cover.precision = UNITS[unit] * (10 ** -decimals)
+            cover.value_text = amount.group(0).strip()
+            candidates = [(abs(m.start() - phrase.start()), m) for m in DATE_RE.finditer(text, window_start, amount.end() + 250)]
+            for _, m in sorted(candidates, key=lambda c: c[0]):
+                parsed = _parse_date(m)
+                if parsed:
+                    cover.measured = parsed
+                    break
+    shell = re.search(r"shell\s+company[^☒☐☑□]{0,200}?Yes\s*([☒☐☑□])\s*No\s*([☒☐☑□])", text, re.I)
+    if shell:
+        yes_checked, no_checked = shell.group(1) in "☒☑", shell.group(2) in "☒☑"
+        cover.shell = True if yes_checked and not no_checked else (False if no_checked and not yes_checked else None)
+    block_start = re.search(r"Securities\s+registered\s+pursuant\s+to\s+Section\s+12\(b\)", text, re.I)
+    if block_start:
+        block = text[block_start.end(): block_start.end() + 900]
+        end = re.search(r"Section\s+12\(g\)", block, re.I)
+        block = block[: end.start()] if end else block
+        cover.security_titles = block.strip()[:400]
+        cover.common = True if COMMON_RE.search(block) else (False if NOT_COMMON_HINT_RE.search(block) else None)
+    return cover
+
+
+@dataclass
+class FloatVerification:
+    status: str  # VERIFIED | VERIFIED_DATE_CORRECTED | VALUE_MISMATCH | UNPARSED
+    detail: str = ""
+    cover_value: Optional[float] = None
+    cover_date: Optional[date] = None
+
+
+def verify_float(tag_value: float, tag_end: date, cover: Cover, rel_tol: float = 0.001) -> FloatVerification:
+    """Compare the tagged float and date with the cover page. Never substitutes either value for the other."""
+    if cover.value is None or cover.measured is None:
+        return FloatVerification("UNPARSED", "the cover page amount or its date could not be read", cover.value, cover.measured)
+    tolerance = max(0.5 * (cover.precision or 1.0), rel_tol * cover.value)
+    if abs(tag_value - cover.value) > tolerance:
+        ratio = tag_value / cover.value if cover.value else float("inf")
+        scale = " (looks like a SCALING error: off by a power of 1,000)" if any(
+            abs(ratio / (1000.0 ** k) - 1) < 0.02 for k in (-3, -2, -1, 1, 2, 3)) else ""
+        return FloatVerification("VALUE_MISMATCH", f"tagged {tag_value:,.0f} but the cover states {cover.value_text}{scale}",
+                                 cover.value, cover.measured)
+    if cover.measured != tag_end:
+        return FloatVerification("VERIFIED_DATE_CORRECTED",
+                                 f"value matches; the cover date {cover.measured} differs from the tagged date {tag_end}",
+                                 cover.value, cover.measured)
+    return FloatVerification("VERIFIED", "value and date match the cover page", cover.value, cover.measured)

@@ -33,6 +33,14 @@ class SecError(Exception):
     """Raised for anything that goes wrong while talking to the SEC."""
 
 
+class SecNotFound(SecError):
+    """The SEC answered HTTP 404: it definitively has nothing at this address (a real answer, not a failure)."""
+
+
+class SecBlocked(SecError):
+    """The SEC answered HTTP 403 (rate limit or rejected contact details). Callers must stop, never retry in a loop."""
+
+
 class MissingUserAgentError(SecError):
     """Raised when no User-Agent (contact details) has been configured."""
 
@@ -104,12 +112,12 @@ def _get(url: str, user_agent: Optional[str] = None, accept: str = "*/*") -> req
             if response.status_code == 200:
                 return response
             if response.status_code == 404:
-                raise SecError(f"SEC has no data at {url} (HTTP 404).")
+                raise SecNotFound(f"SEC has no data at {url} (HTTP 404).")
             last_problem = f"HTTP {response.status_code}"
             if response.status_code == 403:
                 # Usually means the User-Agent was rejected or we were
                 # rate-limited. Retrying quickly only makes it worse.
-                raise SecError(
+                raise SecBlocked(
                     "SEC refused the request (HTTP 403). Check that SEC_USER_AGENT "
                     "contains a real contact email, then wait a few minutes and retry."
                 )
