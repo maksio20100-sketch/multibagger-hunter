@@ -1,0 +1,39 @@
+{
+  "universe_id": "engineering_v1",
+  "purpose": "A stratified ENGINEERING TEST SAMPLE for exercising the data pipeline. NOT a statistically representative universe; not for backtesting or performance conclusions.",
+  "active_revision": "r1",
+  "active_universe_file": "data/universe/engineering_v1/revisions/r1/universe.csv",
+  "active": {
+    "revision": "r1",
+    "approved_by_owner": "2026-11-28",
+    "universe_csv_sha256": "6ec519876a1fc381076468046608cd407de173a89bfc56480fd69fe0261cc2e8",
+    "draw_decisions_csv_sha256": "891de4636d16557544bd28fb5a29e992c7f5bd09b7cbc19bfa5782fac55b76a6",
+    "run_record_json_sha256": "a56fa3f17d5d021a6a727b0f5c61af80f67abec33163a318c6ce4b524ff9d0e5",
+    "inputs_csv_sha256": "0e00025d581ed25dd143150780cf58afe74c67788717a8c669ec24ec5ee84795",
+    "config_sha256": "547ebeed6d468573af3de476e47256816a9e96805169273f2c1780965da0b8e4",
+    "seed": "multibagger-engineering-universe-v1",
+    "as_of_date": "2026-11-28",
+    "eligibility_rules_revision": "r1-filing-based-eligibility-2026-11-28",
+    "generated_from_code_commit": "d9e081a",
+    "source_dirty": "false",
+    "selected_by_bucket": {
+      "large": 20,
+      "micro": 10,
+      "mid": 35,
+      "small": 35
+    }
+  },
+  "superseded": [
+    {
+      "revision": "r0",
+      "status": "SUPERSEDED (kept; never deleted or edited)",
+      "universe_file": "data/universe/engineering_v1/universe.csv",
+      "universe_csv_sha256": "2d0c8fde2ea49f42a3a7b6857f121c62319e5236cea8744759c7f368f6e3af02",
+      "committed_in": "46e1294",
+      "superseded_by": "r1",
+      "reason": "five selected companies broke the approved eligibility rules (4.1): Park Hotels (REIT), Pacira and Integer (acquired, deregistered), Accendra (common stock delisted), SunPower (delinquent)",
+      "reproduce": "git checkout 46e1294, or run the current code without --revision against the stored evidence (byte-identical)"
+    }
+  ],
+  "thresholds_note": "The reporting-status and other thresholds are engineering eligibility rules, not SEC compliance determinations."
+}
