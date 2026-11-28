@@ -17,6 +17,7 @@ THE RULES THAT MAKE IT TRUSTWORTHY
 * Nothing is estimated. A missing number stays missing and is reported with its own reason code.
 """
 
+import re
 import hashlib
 import json
 from collections import Counter, defaultdict
@@ -58,6 +59,7 @@ UNRESOLVED_COMPANYFACTS = "UNRESOLVED_COMPANYFACTS_FETCH"
 UNRESOLVED_COVER = "UNRESOLVED_COVER_PAGE_FETCH"
 UNRESOLVED_COVER_UNPARSED = "UNRESOLVED_COVER_PAGE_UNPARSED"
 UNRESOLVED_COMMON_STOCK = "UNRESOLVED_COMMON_STOCK_UNVERIFIED"
+UNRESOLVED_REVENUE_CONCEPT = "UNRESOLVED_REVENUE_CONCEPT_NOT_RECOGNISED"
 
 TIER_CURRENT, TIER_AGING, TIER_STALE = "CURRENT", "AGING", "STALE"
 TEN_K_FORMS = ("10-K", "10-K/A", "10-KT", "10-K405")
@@ -284,6 +286,35 @@ class Unresolved(Exception):
         self.reason = reason
 
 
+# Revenue concepts used ONLY when none of the standard ones (financials.METRICS["revenue"]) has an annual value. Found by the independent
+# check of the final draw: Meritage Homes (about $3 billion of revenue) tags it as HomeBuildingRevenue and was excluded as "not found".
+FALLBACK_REVENUE_CONCEPTS = ("HomeBuildingRevenue",)
+# Concept names that contain "Revenue"/"Sales" but are not revenue (costs, proceeds, comprehensive income, ...): ignored by the safety net.
+NOT_REVENUE_PREFIX = re.compile(r"^(Cost|Proceeds|Payments|OtherComprehensive|IncreaseDecrease|Deferred|Tax|Gain|Loss|Equity|Unrecognized|"
+                                r"Concentration|Percent|Allowance|Accounts|Contract|Disposal|Discontinued|Segment)|SalesOf|SaleOf|"
+                                r"ProceedsFrom|CostOf|CostsOf|Excluding|EquityMethod|Financing|Interest|Other.*Income", re.I)
+
+
+def unrecognised_revenue_like_concepts(raw_facts: Dict[str, Any], floor: float, as_of: date) -> List[str]:
+    """Concepts named like revenue, with an annual (10-K, about one year) value at or above the revenue floor, that we do not read.
+    If any exist, "no revenue found" is NOT a confirmed absence: the draw must stop and a person must look."""
+    hits = []
+    known = set(financials.METRICS["revenue"].concepts) | set(FALLBACK_REVENUE_CONCEPTS)
+    for name, concept in raw_facts.get("facts", {}).get("us-gaap", {}).items():
+        if name in known or not re.search(r"Revenue|Sales", name) or NOT_REVENUE_PREFIX.search(name):
+            continue
+        for e in concept.get("units", {}).get("USD", []):
+            try:
+                start, end, filed = (date.fromisoformat(e[k]) for k in ("start", "end", "filed"))
+            except (KeyError, ValueError):
+                continue
+            if (str(e.get("form", "")).startswith("10-K") and 350 <= (end - start).days <= 380 and filed <= as_of
+                    and isinstance(e.get("val"), (int, float)) and e["val"] >= floor):
+                hits.append(name)
+                break
+    return sorted(hits)
+
+
 def revenue_facts(raw_facts: Dict[str, Any], as_of: date) -> List[Tuple[date, float, date, str]]:
     """Annual revenue per fiscal-year end, using only facts FILED on or before the as-of date.
 
@@ -291,7 +322,15 @@ def revenue_facts(raw_facts: Dict[str, Any], as_of: date) -> List[Tuple[date, fl
     This is company-specific evidence from the company's own filings. It does not depend on any calendar-year frame.
     """
     out = []
-    for end, versions in financials.annual_candidates(raw_facts, "revenue").items():
+    candidates = financials.annual_candidates(raw_facts, "revenue")
+    if not candidates:
+        us_gaap = raw_facts.get("facts", {}).get("us-gaap", {})
+        for concept in FALLBACK_REVENUE_CONCEPTS:  # read under the standard name so the same, audited annual-period logic applies
+            if concept in us_gaap:
+                candidates = financials.annual_candidates({"facts": {"us-gaap": {"Revenues": us_gaap[concept]}}}, "revenue")
+                if candidates:
+                    break
+    for end, versions in candidates.items():
         known = [v for v in versions if v.filed <= as_of]
         if known:
             newest = known[-1]
@@ -337,6 +376,10 @@ def evaluate_candidate(cand: Dict[str, Any], cfg: Config,
         return Evaluation("EXCLUDE", NO_COMPANYFACTS)
     series = revenue_facts(raw, cfg.as_of)
     if not series:
+        like = unrecognised_revenue_like_concepts(raw, cfg.min_revenue, cfg.as_of)
+        if like:
+            return Evaluation("UNRESOLVED", UNRESOLVED_REVENUE_CONCEPT,
+                              {"note": "no revenue under the concept names we read, but revenue-like concepts exist", "concepts": like})
         return Evaluation("EXCLUDE", REVENUE_NOT_FOUND, {"note": "no annual revenue under the concept names we recognise"})
     latest_end, latest_value, _, _ = series[-1]
     detail = {"annual_periods": len(series), "latest_revenue_usd": latest_value, "latest_revenue_period_end": str(latest_end)}

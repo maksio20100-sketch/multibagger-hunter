@@ -369,3 +369,34 @@ def test_the_share_count_date_on_a_10Q_cover_is_never_mistaken_for_the_quarter_e
     raw["facts"]["dei"] = {"EntityCommonStockSharesOutstanding": {"units": {"shares": [
         fact(5, start="2025-07-21", end="2025-07-21", form="10-Q", fp="Q2", filed="2025-08-01", accn="Q-dei")]}}}
     assert U.fiscal_q2_end(raw, date(2025, 12, 31)) == date(2025, 6, 30)
+
+
+def annual_concept(name, *values):
+    return {name: {"units": {"USD": [fact(v, start=f"{2020 + i}-01-01", end=f"{2020 + i}-12-31", accn=f"A-{i}", filed="2025-02-15")
+                                     for i, v in enumerate(values)]}}}
+
+
+def raw_with(**concepts):
+    raw = companyfacts([])
+    for name, values in concepts.items():
+        raw["facts"]["us-gaap"].update(annual_concept(name, *values))
+    return raw
+
+
+def test_homebuilding_revenue_is_read_only_when_no_standard_revenue_concept_exists():
+    meritage = raw_with(HomeBuildingRevenue=(2e9, 2.5e9, 3e9, 3.2e9))              # found on the real Meritage Homes data
+    ev = evaluate(meritage)
+    assert ev.status == "ACCEPT" and ev.detail["annual_periods"] == 4 and ev.detail["latest_revenue_usd"] == 3.2e9
+    both = raw_with(HomeBuildingRevenue=(9e9, 9e9, 9e9, 9e9), Revenues=(120e6, 130e6, 140e6, 150e6))
+    assert evaluate(both).detail["latest_revenue_usd"] == 150e6                        # the standard concept always wins
+
+
+def test_revenue_like_concepts_we_do_not_read_stop_the_draw_instead_of_excluding_for_no_revenue():
+    unknown = raw_with(SomethingNewRevenue=(500e6, 600e6, 700e6, 800e6))
+    ev = evaluate(unknown)
+    assert ev.status == "UNRESOLVED" and ev.reason == U.UNRESOLVED_REVENUE_CONCEPT and ev.detail["concepts"] == ["SomethingNewRevenue"]
+    # a real pre-revenue company: nothing revenue-like, or only things that are not revenue, or revenue below the floor
+    for raw in (raw_with(), raw_with(ProceedsFromSaleOfAvailableForSaleSecuritiesDebt=(500e6,) * 4), raw_with(CostOfRevenue=(500e6,) * 4),
+                raw_with(RevenueFromCollaborativeArrangementExcludingRevenueFromContractWithCustomer=(2e6,) * 4)):
+        none = evaluate(raw)
+        assert none.status == "EXCLUDE" and none.reason == U.REVENUE_NOT_FOUND
