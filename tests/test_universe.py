@@ -332,3 +332,13 @@ def test_a_manual_resolution_in_the_hashed_config_is_applied_and_changes_the_con
     assert c2.sha256 != C.sha256
     ev = U.evaluate_candidate(CAND, c2, lambda _: (_ for _ in ()).throw(AssertionError("must not fetch")), lambda _: "")
     assert ev.status == "EXCLUDE" and "reviewed by hand" in ev.reason
+
+
+def test_a_cover_naming_the_day_without_a_date_is_accepted_only_when_the_derived_date_equals_the_tagged_date_and_is_labelled():
+    cover = GOOD_COVER.replace("as of June 30, 2025", "as of the last business day of the registrant's most recently completed second fiscal quarter")
+    series = revenue_series(90e6, 120e6, 150e6, 200e6)
+    ok = evaluate(series, cover, cand=dict(CAND, fiscal_year_end="1231"))          # Q2 of a calendar-year company ends 2025-06-30
+    assert ok.status == "ACCEPT" and ok.detail["cover_status"] == "VERIFIED_DATE_DERIVED"
+    for cand in (dict(CAND, fiscal_year_end="1031"), dict(CAND), dict(CAND, fiscal_year_end="")):   # derived date differs, or unknown
+        stop = evaluate(series, cover, cand=cand)
+        assert stop.status == "UNRESOLVED" and stop.reason == U.UNRESOLVED_COVER_UNPARSED

@@ -334,7 +334,9 @@ def evaluate_candidate(cand: Dict[str, Any], cfg: Config,
         return Evaluation("EXCLUDE", NOT_COMMON_STOCK, dict(detail, registered_securities=cover.security_titles))
     if cover.common is None:
         return Evaluation("UNRESOLVED", UNRESOLVED_COMMON_STOCK, dict(detail, note="could not read the Section 12(b) block"))
-    check = cover_page.verify_float(cand["float_value"], date.fromisoformat(cand["float_date"]), cover, cfg.cover_tolerance)
+    tag_date = date.fromisoformat(cand["float_date"])
+    check = cover_page.verify_float(cand["float_value"], tag_date, cover, cfg.cover_tolerance,
+                                    derived_date=cover_page.second_quarter_last_business_day(cand.get("fiscal_year_end", ""), tag_date))
     detail.update(cover_status=check.status, cover_value_text=cover.value_text,
                   cover_date=str(check.cover_date) if check.cover_date else "", cover_detail=check.detail)
     if check.status == "UNPARSED":

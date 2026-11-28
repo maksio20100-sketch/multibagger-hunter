@@ -190,3 +190,38 @@ DEERE = ("The aggregate quoted market price of voting stock of the registrant he
 def test_real_cover_worded_aggregate_quoted_market_price_is_read():
     cover = cp.parse_cover(DEERE)
     assert cover.value == 124_313_866_554 and cover.measured == date(2025, 4, 25)
+
+
+# A REAL cover (Synopsys FY2025 10-K, excerpted): it names the measurement day but states no calendar date.
+SYNOPSYS = ("Yes ☐ No ☒ The aggregate market value of the voting and non-voting common equity held by non-affiliates computed by reference "
+            "to the price at which the common equity was last sold as of the last business day of the registrant’s most recently completed "
+            "second fiscal quarter was approximately $ 59.3 billion. Aggregate market value excludes an aggregate of approximately 26.0 "
+            "million shares of the registrant's common stock, par value of $0.01 per share (Common Stock) held by the registrant’s "
+            "executive officers and directors.")
+
+
+def test_a_cover_that_names_the_day_but_gives_no_date_is_UNPARSED_unless_the_derived_date_confirms_the_tagged_date():
+    cover = cp.parse_cover(SYNOPSYS)
+    assert cover.value == pytest.approx(59.3e9) and cover.measured is None and cover.second_quarter_phrase is True
+    tag = date(2025, 4, 30)
+    assert cp.verify_float(59.3e9, tag, cover).status == "UNPARSED"                                   # no derived date offered
+    assert cp.verify_float(59.3e9, tag, cover, derived_date=date(2025, 4, 29)).status == "UNPARSED"   # derived date disagrees: nothing confirmed
+    derived = cp.verify_float(59.3e9, tag, cover, derived_date=tag)
+    assert derived.status == "VERIFIED_DATE_DERIVED" and derived.cover_date == tag
+    assert cp.verify_float(40e9, tag, cover, derived_date=tag).status == "UNPARSED"                    # a wrong value is never rescued
+
+
+def test_a_cover_with_no_date_and_no_second_quarter_wording_is_never_derived():
+    cover = cp.parse_cover("The aggregate market value held by non-affiliates was approximately $ 59.3 billion.")
+    assert cover.second_quarter_phrase is False
+    assert cp.verify_float(59.3e9, date(2025, 4, 30), cover, derived_date=date(2025, 4, 30)).status == "UNPARSED"
+
+
+def test_second_quarter_last_business_day_from_the_fiscal_year_end():
+    assert cp.second_quarter_last_business_day("1031", date(2025, 4, 30)) == date(2025, 4, 30)   # Synopsys: Wednesday
+    assert cp.second_quarter_last_business_day("1231", date(2025, 6, 30)) == date(2025, 6, 30)   # calendar-year company
+    assert cp.second_quarter_last_business_day("0630", date(2025, 12, 31)) == date(2025, 12, 31) # December: the year does not roll over
+    assert cp.second_quarter_last_business_day("0331", date(2025, 9, 30)) == date(2025, 9, 30)
+    assert cp.second_quarter_last_business_day("0831", date(2025, 2, 28)) == date(2025, 2, 28)   # Feb 28, 2025 is a Friday
+    assert cp.second_quarter_last_business_day("0831", date(2026, 2, 27)) == date(2026, 2, 27)   # Feb 28, 2026 is a Saturday -> Friday 27
+    assert cp.second_quarter_last_business_day("", date(2025, 4, 30)) is None

@@ -349,6 +349,7 @@ def population_for_draw(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{"cik": int(r["cik"]), "name": r["name"], "tickers": r["tickers"], "bucket": r["bucket"],
              "industry_group": r["industry_group"], "float_value": float(r["float_usd"]), "float_date": r["float_measured"],
              "float_accn": r["float_filing_accession"], "float_tier": r["float_tier"], "flags": ";".join(r["flags"]),
+             "fiscal_year_end": r.get("fiscal_year_end", ""),
              "sic": r["sic"], "sic_description": r["sic_description"], "float_filing_form": r["float_filing_form"],
              "float_filing_date": r["float_filing_date"], "float_acceptance_utc": r["float_acceptance_utc"],
              "primary_document": r["float_primary_document"]}
@@ -402,14 +403,16 @@ def write_draw_outputs(out_dir: Path, cfg: U.Config, result: U.DrawResult, manif
                     "public_float_usd": f"{c['float_value']:.0f}", "float_measured_date_tagged": c["float_date"],
                     "float_measured_date_cover": ev.get("cover_date", ""),
                     "float_age_days_at_as_of": ev.get("float_age_days_from_cover", (cfg.as_of - date.fromisoformat(c["float_date"])).days),
-                    "float_tier": c["float_tier"], "float_status": "VERIFIED_AGAINST_10K_COVER" if ev.get("cover_status", "").startswith("VERIFIED") else ev.get("cover_status", "MANUAL"),
+                    "float_tier": c["float_tier"], "float_status": ("VERIFIED_VALUE_DATE_DERIVED" if ev.get("cover_status") == "VERIFIED_DATE_DERIVED" else "VERIFIED_AGAINST_10K_COVER")
+                    if ev.get("cover_status", "").startswith("VERIFIED") else ev.get("cover_status", "MANUAL"),
                     "float_filing_accession": c["float_accn"], "float_filing_form": c["float_filing_form"],
                     "float_filing_date": c["float_filing_date"], "float_acceptance_utc": c["float_acceptance_utc"],
                     "float_source": "SEC frames dei:EntityPublicFloat (a size proxy, NOT market capitalization)",
                     "cover_verification": ev.get("cover_status", ""), "cover_value_text": ev.get("cover_value_text", ""),
                     "latest_annual_revenue_usd": f"{ev['latest_revenue_usd']:.0f}" if "latest_revenue_usd" in ev else "",
                     "latest_revenue_period_end": ev.get("latest_revenue_period_end", ""), "annual_periods": ev.get("annual_periods", ""),
-                    "flags": c["flags"] + (";FLOAT_DATE_CORRECTED_FROM_COVER" if ev.get("cover_status") == "VERIFIED_DATE_CORRECTED" else ""),
+                    "flags": c["flags"] + (";FLOAT_DATE_CORRECTED_FROM_COVER" if ev.get("cover_status") == "VERIFIED_DATE_CORRECTED" else "")
+                    + (";FLOAT_DATE_DERIVED_NOT_STATED_ON_COVER" if ev.get("cover_status") == "VERIFIED_DATE_DERIVED" else ""),
                     "draw_cell": c["draw_cell"], "selection_key": c["selection_key"], "examined_index": c["examined_index"]})
     record = {
         "universe_id": cfg.universe_id, "complete": result.complete, "created_utc": created_utc,

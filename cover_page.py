@@ -44,6 +44,8 @@ def _loose(word: str) -> str:
 # "aggregate market value", and the variant "aggregate quoted market price" (Deere)
 AGGREGATE_RE = re.compile(_loose("aggregate") + r"\s+(?:" + _loose("quoted") + r"\s+)?" + _loose("market") + r"\s+(?:" + _loose("value")
                           + "|" + _loose("price") + ")", re.I)
+SECOND_QUARTER_RE = re.compile(r"last\s+business\s+day\s+of\s+(?:the\s+)?(?:registrant.s\s+)?(?:most\s+recently\s+completed\s+)?"
+                               r"second\s+(?:fiscal\s+)?quarter", re.I)
 PER_SHARE_RE = re.compile(r"\s*(?:per\s+(?:common\s+)?share|a\s+share|/\s*share)\b", re.I)
 MARK = "☒☐☑□xXoO✓✔"  # check boxes appear as symbols, or as plain letters in some filings: "Yes o No x"
 CHECKED = "☒☑xX✓✔"
@@ -65,6 +67,7 @@ class Cover:
     measured: Optional[date] = None
     shell: Optional[bool] = None  # True / False from the check box, None if it could not be read
     security_titles: str = ""
+    second_quarter_phrase: bool = False  # the cover names the measurement day ("last business day of the second fiscal quarter") but gives no date
     bare: bool = False  # True when the amount was read without a "$" sign: weaker evidence, never used to EXCLUDE a company
     common: Optional[bool] = None  # True = a common-stock class is registered; False = only other classes; None = unknown
 
@@ -106,6 +109,8 @@ def parse_cover(text: str) -> Cover:
                 if parsed:
                     cover.measured = parsed
                     break
+    if phrase and cover.value is not None and cover.measured is None:
+        cover.second_quarter_phrase = bool(SECOND_QUARTER_RE.search(text, max(0, phrase.start() - 50), phrase.start() + 1200))
     shell = re.search(r"shell\s+company[^☒☐☑□]{0,200}?Yes\s*([" + MARK + r"])\s*No\s*([" + MARK + r"])(?![A-Za-z])", text, re.I)
     if shell:
         yes_checked, no_checked = shell.group(1) in CHECKED, shell.group(2) in CHECKED
@@ -122,14 +127,38 @@ def parse_cover(text: str) -> Cover:
 
 @dataclass
 class FloatVerification:
-    status: str  # VERIFIED | VERIFIED_DATE_CORRECTED | VALUE_MISMATCH | UNPARSED
+    status: str  # VERIFIED | VERIFIED_DATE_CORRECTED | VERIFIED_DATE_DERIVED | VALUE_MISMATCH | UNPARSED
     detail: str = ""
     cover_value: Optional[float] = None
     cover_date: Optional[date] = None
 
 
-def verify_float(tag_value: float, tag_end: date, cover: Cover, rel_tol: float = 0.001) -> FloatVerification:
+def second_quarter_last_business_day(fiscal_year_end: str, tag_end: date) -> Optional[date]:
+    """The last weekday of the fiscal Q2 month, derived from the company's fiscal year end ("1031" = October 31) in tag_end's year.
+    Holidays are ignored, so on a holiday it can differ from the true date: then nothing is confirmed (never a wrong confirmation)."""
+    try:
+        month = (int(fiscal_year_end[:2]) + 6 - 1) % 12 + 1
+    except (ValueError, TypeError):
+        return None
+    year = tag_end.year
+    day = date(year + (month == 12), month % 12 + 1, 1).toordinal() - 1  # last day of that month
+    result = date.fromordinal(day)
+    while result.weekday() >= 5:
+        result = date.fromordinal(result.toordinal() - 1)
+    return result
+
+
+def verify_float(tag_value: float, tag_end: date, cover: Cover, rel_tol: float = 0.001,
+                 derived_date: Optional[date] = None) -> FloatVerification:
     """Compare the tagged float and date with the cover page. Never substitutes either value for the other."""
+    if (cover.value is not None and cover.measured is None and cover.second_quarter_phrase and not cover.bare
+            and derived_date is not None and derived_date == tag_end
+            and abs(tag_value - cover.value) <= max(0.5 * (cover.precision or 1.0), rel_tol * cover.value)):
+        # The cover names the day but not the date. The value matches, and the date computed from the fiscal year end equals the tagged date.
+        # This can only CONFIRM the tagged date (never correct it), and it is recorded as its own, weaker status.
+        return FloatVerification("VERIFIED_DATE_DERIVED", f"value matches; the cover says 'last business day of the second fiscal quarter' "
+                                 f"without a date; derived from the fiscal year end: {derived_date}, equal to the tagged date",
+                                 cover.value, derived_date)
     if cover.value is None or cover.measured is None:
         return FloatVerification("UNPARSED", "the cover page amount or its date could not be read", cover.value, cover.measured)
     tolerance = max(0.5 * (cover.precision or 1.0), rel_tol * cover.value)
