@@ -299,6 +299,28 @@ def revenue_facts(raw_facts: Dict[str, Any], as_of: date) -> List[Tuple[date, fl
     return sorted(out)
 
 
+def fiscal_q2_end(raw: Dict[str, Any], period_end: Optional[date]) -> Optional[date]:
+    """End of the fiscal second quarter before the fiscal year ending `period_end`, taken from the company's OWN second-quarter 10-Q
+    filings in its company facts (so 52/53-week calendars are handled). Returns None unless exactly one date fits."""
+    if period_end is None:
+        return None
+    lo, hi = period_end.toordinal() - 215, period_end.toordinal() - 150  # about six months before the year end
+    ends = set()
+    # Only us-gaap financial-statement facts: their period ends ARE the quarter end. The dei cover facts (shares outstanding) carry the
+    # date of the share count, a different date that must not be mistaken for the quarter end.
+    for concept in raw.get("facts", {}).get("us-gaap", {}).values():
+        for entries in concept.get("units", {}).values():
+            for e in entries:
+                if e.get("form") == "10-Q" and e.get("fp") == "Q2" and e.get("end"):
+                    try:
+                        d = date.fromisoformat(e["end"])
+                    except ValueError:
+                        continue
+                    if lo <= d.toordinal() <= hi:
+                        ends.add(d)
+    return next(iter(ends)) if len(ends) == 1 else None
+
+
 def evaluate_candidate(cand: Dict[str, Any], cfg: Config,
                        get_facts: Callable[[Dict[str, Any]], Optional[Dict[str, Any]]],
                        get_cover_text: Callable[[Dict[str, Any]], str]) -> Evaluation:
@@ -336,20 +358,21 @@ def evaluate_candidate(cand: Dict[str, Any], cfg: Config,
     if cover.common is None:
         return Evaluation("UNRESOLVED", UNRESOLVED_COMMON_STOCK, dict(detail, note="could not read the Section 12(b) block"))
     tag_date = date.fromisoformat(cand["float_date"])
+    q2_end = fiscal_q2_end(raw, date.fromisoformat(cand["period_of_report"]) if cand.get("period_of_report") else None)
     check = cover_page.verify_float(cand["float_value"], tag_date, cover, cfg.cover_tolerance,
-                                    derived_date=cover_page.second_quarter_last_business_day(
-                                        date.fromisoformat(cand["period_of_report"]) if cand.get("period_of_report") else None))
+                                    derived_date=cover_page.last_weekday_on_or_before(q2_end) if q2_end else None)
     detail.update(cover_status=check.status, cover_value_text=cover.value_text,
                   cover_date=str(check.cover_date) if check.cover_date else "", cover_detail=check.detail)
     if check.status == "UNPARSED":
         return Evaluation("UNRESOLVED", UNRESOLVED_COVER_UNPARSED, detail)
     if check.status == "VALUE_MISMATCH":
         return Evaluation("EXCLUDE", FLOAT_COVER_MISMATCH, detail)
-    if check.status == "VERIFIED_DATE_CORRECTED" and check.cover_date:
+    if check.status in ("VERIFIED_DATE_CORRECTED", "VERIFIED_DATE_DERIVED_CORRECTED") and check.cover_date:
         age = (cfg.as_of - check.cover_date).days
         if float_tier(age, cfg) == TIER_STALE:
             return Evaluation("EXCLUDE", STALE_FLOAT_AFTER_COVER_DATE, detail)
         detail["float_age_days_from_cover"] = age
+        detail["float_tier_from_cover"] = float_tier(age, cfg)  # the tier follows the corrected date, not the tagged one
     return Evaluation("ACCEPT", "", detail)
 
 

@@ -401,9 +401,10 @@ def write_draw_outputs(out_dir: Path, cfg: U.Config, result: U.DrawResult, manif
                     "bucket": c["bucket"], "industry_group": c["industry_group"], "industry_group_name": cfg.group_name(c["industry_group"]),
                     "cik": c["cik"], "tickers": c["tickers"], "name": c["name"], "sic": c["sic"], "sic_description": c["sic_description"],
                     "public_float_usd": f"{c['float_value']:.0f}", "float_measured_date_tagged": c["float_date"],
-                    "float_measured_date_cover": ev.get("cover_date", ""),
+                    "float_measured_date_cover": ev.get("cover_date", ""),  # for derived statuses this is the DERIVED date (see cover_verification)
                     "float_age_days_at_as_of": ev.get("float_age_days_from_cover", (cfg.as_of - date.fromisoformat(c["float_date"])).days),
-                    "float_tier": c["float_tier"], "float_status": ("VERIFIED_VALUE_DATE_DERIVED" if ev.get("cover_status") == "VERIFIED_DATE_DERIVED" else "VERIFIED_AGAINST_10K_COVER")
+                    "float_tier": ev.get("float_tier_from_cover", c["float_tier"]),
+                    "float_status": ("VERIFIED_VALUE_DATE_DERIVED" if ev.get("cover_status", "").startswith("VERIFIED_DATE_DERIVED") else "VERIFIED_AGAINST_10K_COVER")
                     if ev.get("cover_status", "").startswith("VERIFIED") else ev.get("cover_status", "MANUAL"),
                     "float_filing_accession": c["float_accn"], "float_filing_form": c["float_filing_form"],
                     "float_filing_date": c["float_filing_date"], "float_acceptance_utc": c["float_acceptance_utc"],
@@ -412,7 +413,8 @@ def write_draw_outputs(out_dir: Path, cfg: U.Config, result: U.DrawResult, manif
                     "latest_annual_revenue_usd": f"{ev['latest_revenue_usd']:.0f}" if "latest_revenue_usd" in ev else "",
                     "latest_revenue_period_end": ev.get("latest_revenue_period_end", ""), "annual_periods": ev.get("annual_periods", ""),
                     "flags": c["flags"] + (";FLOAT_DATE_CORRECTED_FROM_COVER" if ev.get("cover_status") == "VERIFIED_DATE_CORRECTED" else "")
-                    + (";FLOAT_DATE_DERIVED_NOT_STATED_ON_COVER" if ev.get("cover_status") == "VERIFIED_DATE_DERIVED" else ""),
+                    + (";FLOAT_DATE_DERIVED_NOT_STATED_ON_COVER" if ev.get("cover_status", "").startswith("VERIFIED_DATE_DERIVED") else "")
+                    + (";FLOAT_DATE_CORRECTED_BY_DERIVATION" if ev.get("cover_status") == "VERIFIED_DATE_DERIVED_CORRECTED" else ""),
                     "draw_cell": c["draw_cell"], "selection_key": c["selection_key"], "examined_index": c["examined_index"]})
     record = {
         "universe_id": cfg.universe_id, "complete": result.complete, "created_utc": created_utc,

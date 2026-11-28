@@ -200,14 +200,15 @@ SYNOPSYS = ("Yes ☐ No ☒ The aggregate market value of the voting and non-vot
             "executive officers and directors.")
 
 
-def test_a_cover_that_names_the_day_but_gives_no_date_is_UNPARSED_unless_the_derived_date_confirms_the_tagged_date():
+def test_a_cover_that_names_the_day_but_gives_no_date_needs_a_date_derived_from_the_companys_own_filings():
     cover = cp.parse_cover(SYNOPSYS)
     assert cover.value == pytest.approx(59.3e9) and cover.measured is None and cover.second_quarter_phrase is True
     tag = date(2025, 4, 30)
-    assert cp.verify_float(59.3e9, tag, cover).status == "UNPARSED"                                   # no derived date offered
-    assert cp.verify_float(59.3e9, tag, cover, derived_date=date(2025, 4, 29)).status == "UNPARSED"   # derived date disagrees: nothing confirmed
-    derived = cp.verify_float(59.3e9, tag, cover, derived_date=tag)
-    assert derived.status == "VERIFIED_DATE_DERIVED" and derived.cover_date == tag
+    assert cp.verify_float(59.3e9, tag, cover).status == "UNPARSED"                                   # nothing derived: stop, never guess
+    same = cp.verify_float(59.3e9, tag, cover, derived_date=tag)
+    assert same.status == "VERIFIED_DATE_DERIVED" and same.cover_date == tag                         # the tag is confirmed
+    other = cp.verify_float(59.3e9, tag, cover, derived_date=date(2025, 4, 29))
+    assert other.status == "VERIFIED_DATE_DERIVED_CORRECTED" and other.cover_date == date(2025, 4, 29)  # the derived date replaces the tag
     assert cp.verify_float(40e9, tag, cover, derived_date=tag).status == "UNPARSED"                    # a wrong value is never rescued
 
 
@@ -217,20 +218,10 @@ def test_a_cover_with_no_date_and_no_second_quarter_wording_is_never_derived():
     assert cp.verify_float(59.3e9, date(2025, 4, 30), cover, derived_date=date(2025, 4, 30)).status == "UNPARSED"
 
 
-def test_second_quarter_last_business_day_is_computed_from_the_filings_own_fiscal_period_end():
-    assert cp.second_quarter_last_business_day(date(2025, 10, 31)) == date(2025, 4, 30)    # Synopsys: Wednesday
-    assert cp.second_quarter_last_business_day(date(2025, 12, 31)) == date(2025, 6, 30)    # calendar-year company
-    assert cp.second_quarter_last_business_day(date(2026, 6, 30)) == date(2025, 12, 31)    # ADP: the year rolls back
-    assert cp.second_quarter_last_business_day(date(2026, 3, 31)) == date(2025, 9, 30)
-    assert cp.second_quarter_last_business_day(date(2026, 1, 31)) == date(2025, 7, 31)     # Urban Outfitters: NOT 2026-07-31
-    assert cp.second_quarter_last_business_day(date(2026, 8, 31)) == date(2026, 2, 27)     # Feb 28, 2026 is a Saturday -> Friday 27
-    assert cp.second_quarter_last_business_day(None) is None
-
-
-def test_a_tagged_date_with_the_right_month_but_the_wrong_year_is_not_confirmed_by_the_derivation():
-    cover = cp.parse_cover(SYNOPSYS)
-    derived = cp.second_quarter_last_business_day(date(2025, 10, 31))   # 2025-04-30
-    assert cp.verify_float(59.3e9, date(2026, 4, 30), cover, derived_date=derived).status == "UNPARSED"
+def test_last_weekday_on_or_before():
+    assert cp.last_weekday_on_or_before(date(2025, 4, 30)) == date(2025, 4, 30)    # Wednesday stays
+    assert cp.last_weekday_on_or_before(date(2025, 8, 3)) == date(2025, 8, 1)      # Sunday -> Friday (Dave & Buster's fiscal Q2 end)
+    assert cp.last_weekday_on_or_before(date(2026, 2, 28)) == date(2026, 2, 27)    # Saturday -> Friday
 
 
 # REAL cover sentences (excerpted) from the final draw. Each failed or was misread by an earlier parser; all are (value, measured date).

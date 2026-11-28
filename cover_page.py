@@ -170,38 +170,35 @@ def parse_cover(text: str) -> Cover:
 
 @dataclass
 class FloatVerification:
-    status: str  # VERIFIED | VERIFIED_DATE_CORRECTED | VERIFIED_DATE_DERIVED | VALUE_MISMATCH | UNPARSED
+    status: str  # VERIFIED | VERIFIED_DATE_CORRECTED | VERIFIED_DATE_DERIVED[_CORRECTED] | VALUE_MISMATCH | UNPARSED
     detail: str = ""
     cover_value: Optional[float] = None
     cover_date: Optional[date] = None
 
 
-def second_quarter_last_business_day(fiscal_year_end_date: Optional[date]) -> Optional[date]:
-    """The last weekday of the month that ends fiscal Q2, computed from the filing's OWN fiscal period end (its period of report), so
-    it is independent of the tagged float date: Q2 ends six months before the fiscal year end (period end 2025-10-31 -> 2025-04-30).
-    Holidays and 52/53-week calendars are ignored, so they can only make it differ from the true date: then nothing is confirmed."""
-    if fiscal_year_end_date is None:
-        return None
-    month, year = fiscal_year_end_date.month - 6, fiscal_year_end_date.year
-    if month < 1:
-        month, year = month + 12, year - 1
-    result = date.fromordinal(date(year + (month == 12), month % 12 + 1, 1).toordinal() - 1)  # last day of that month
-    while result.weekday() >= 5:
-        result = date.fromordinal(result.toordinal() - 1)
-    return result
+def last_weekday_on_or_before(day: date) -> date:
+    """The last weekday on or before `day` (holidays are ignored: they can only make a derived date differ from the true one)."""
+    while day.weekday() >= 5:
+        day = date.fromordinal(day.toordinal() - 1)
+    return day
 
 
 def verify_float(tag_value: float, tag_end: date, cover: Cover, rel_tol: float = 0.001,
                  derived_date: Optional[date] = None) -> FloatVerification:
     """Compare the tagged float and date with the cover page. Never substitutes either value for the other."""
     if (cover.value is not None and cover.measured is None and cover.second_quarter_phrase and not cover.bare
-            and derived_date is not None and derived_date == tag_end
+            and derived_date is not None
             and abs(tag_value - cover.value) <= max(0.5 * (cover.precision or 1.0), rel_tol * cover.value)):
-        # The cover names the day but not the date. The value matches, and the date computed from the fiscal year end equals the tagged date.
-        # This can only CONFIRM the tagged date (never correct it), and it is recorded as its own, weaker status.
-        return FloatVerification("VERIFIED_DATE_DERIVED", f"value matches; the cover says 'last business day of the second fiscal quarter' "
-                                 f"without a date; derived from the fiscal year end: {derived_date}, equal to the tagged date",
-                                 cover.value, derived_date)
+        # The cover names the day but not the date. The value matches. The date is derived from the company's own filings (the end of its
+        # fiscal second quarter, see universe.fiscal_q2_end), never from the tag. If the tag agrees it is confirmed; if not, the derived date
+        # is used instead of the tag. Either way the status says the date was derived, not read from the cover.
+        if derived_date == tag_end:
+            return FloatVerification("VERIFIED_DATE_DERIVED", f"value matches; the cover names the last day of the second fiscal quarter "
+                                     f"without a date; derived from the company's own 10-Q filings: {derived_date}, equal to the tagged date",
+                                     cover.value, derived_date)
+        return FloatVerification("VERIFIED_DATE_DERIVED_CORRECTED", f"value matches; the cover names the last day of the second fiscal quarter "
+                                 f"without a date; derived from the company's own 10-Q filings: {derived_date}; the tagged date {tag_end} is NOT "
+                                 f"used", cover.value, derived_date)
     if cover.value is None or cover.measured is None:
         return FloatVerification("UNPARSED", "the cover page amount or its date could not be read", cover.value, cover.measured)
     tolerance = max(0.5 * (cover.precision or 1.0), rel_tol * cover.value)

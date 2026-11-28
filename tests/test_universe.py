@@ -334,11 +334,38 @@ def test_a_manual_resolution_in_the_hashed_config_is_applied_and_changes_the_con
     assert ev.status == "EXCLUDE" and "reviewed by hand" in ev.reason
 
 
-def test_a_cover_naming_the_day_without_a_date_is_accepted_only_when_the_derived_date_equals_the_tagged_date_and_is_labelled():
-    cover = GOOD_COVER.replace("as of June 30, 2025", "as of the last business day of the registrant's most recently completed second fiscal quarter")
-    series = revenue_series(90e6, 120e6, 150e6, 200e6)
-    ok = evaluate(series, cover, cand=dict(CAND, period_of_report="2025-12-31"))   # Q2 of a calendar-year company ends 2025-06-30
-    assert ok.status == "ACCEPT" and ok.detail["cover_status"] == "VERIFIED_DATE_DERIVED"
-    for cand in (dict(CAND, period_of_report="2025-10-31"), dict(CAND), dict(CAND, period_of_report="")):   # derived date differs, or unknown
-        stop = evaluate(series, cover, cand=cand)
+def facts_with_q2_end(*q2_ends):
+    raw = revenue_series(90e6, 120e6, 150e6, 200e6)
+    raw["facts"]["us-gaap"]["Revenues"]["units"]["USD"] += [
+        fact(1, start="2025-04-01", end=end, form="10-Q", fp="Q2", filed="2025-08-01", accn=f"Q-{end}") for end in q2_ends]
+    return raw
+
+
+NO_DATE_COVER = GOOD_COVER.replace("as of June 30, 2025", "as of the last day of the registrant's most recently completed second fiscal quarter")
+
+
+def test_a_cover_naming_the_day_without_a_date_uses_the_companys_own_second_quarter_end_and_is_labelled():
+    cand = dict(CAND, period_of_report="2025-12-31")
+    same = evaluate(facts_with_q2_end("2025-06-30"), NO_DATE_COVER, cand=cand)                # the tag (2025-06-30) is confirmed
+    assert same.status == "ACCEPT" and same.detail["cover_status"] == "VERIFIED_DATE_DERIVED"
+    off = evaluate(facts_with_q2_end("2025-06-28"), NO_DATE_COVER, cand=cand)                 # Saturday: last weekday is Friday 2025-06-27
+    assert off.status == "ACCEPT" and off.detail["cover_status"] == "VERIFIED_DATE_DERIVED_CORRECTED"
+    assert off.detail["cover_date"] == "2025-06-27" and off.detail["float_age_days_from_cover"] == (C.as_of - date(2025, 6, 27)).days
+    assert off.detail["float_tier_from_cover"] in (U.TIER_CURRENT, U.TIER_AGING)               # the tier follows the corrected date
+
+
+def test_when_the_second_quarter_end_cannot_be_established_the_draw_stops_instead_of_guessing():
+    cand = dict(CAND, period_of_report="2025-12-31")
+    for raw in (facts_with_q2_end(),                                    # no second-quarter 10-Q in the company facts
+                facts_with_q2_end("2025-06-30", "2025-07-05"),          # two different candidate dates: ambiguous
+                facts_with_q2_end("2024-06-30")):                       # one that does not sit six months before the fiscal year end
+        stop = evaluate(raw, NO_DATE_COVER, cand=cand)
         assert stop.status == "UNRESOLVED" and stop.reason == U.UNRESOLVED_COVER_UNPARSED
+    assert evaluate(facts_with_q2_end("2025-06-30"), NO_DATE_COVER, cand=dict(CAND)).status == "UNRESOLVED"   # no fiscal year end known
+
+
+def test_the_share_count_date_on_a_10Q_cover_is_never_mistaken_for_the_quarter_end():
+    raw = facts_with_q2_end("2025-06-30")
+    raw["facts"]["dei"] = {"EntityCommonStockSharesOutstanding": {"units": {"shares": [
+        fact(5, start="2025-07-21", end="2025-07-21", form="10-Q", fp="Q2", filed="2025-08-01", accn="Q-dei")]}}}
+    assert U.fiscal_q2_end(raw, date(2025, 12, 31)) == date(2025, 6, 30)
