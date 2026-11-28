@@ -146,3 +146,25 @@ def test_a_disagreement_on_a_bare_amount_is_UNPARSED_never_an_exclusion():
     result = cp.verify_float(972_141.0, date(2025, 11, 30), cover)  # e.g. the cover might be in thousands: unit not certain
     assert result.status == "UNPARSED"
     assert cp.parse_cover(AAPL).bare is False  # amounts with a $ sign are unaffected
+
+
+# A REAL cover (Transocean FY2025 10-K, excerpted): the registered class is plain "Shares, $0.10 par value" (a Swiss company),
+# with zero-width characters between the table cells.
+TRANSOCEAN = ("Securities registered pursuant to Section 12(b) of the Act: ​ ​ ​ Title of each class Trading symbol Name of each "
+              "exchange on which registered Shares, $0.10 par value RIG New York Stock Exchange ​ Securities registered pursuant to "
+              "Section 12(g) of the Act: None")
+
+
+def test_plain_shares_registered_class_counts_as_the_ordinary_share_class():
+    assert cp.parse_cover(cp.html_to_text(TRANSOCEAN)).common is True
+
+
+def test_preferred_or_preference_shares_do_not_count_as_common_even_when_worded_like_that():
+    only_pref = ("Securities registered pursuant to Section 12(b) of the Act: Title of each class Trading symbol Exchange "
+                 "Series A Cumulative Preferred Shares, $0.01 par value ABCPR NYSE Securities registered pursuant to Section 12(g): None")
+    assert cp.parse_cover(only_pref).common is False
+    only_preference = ("Securities registered pursuant to Section 12(b) of the Act: Title Symbol Exchange 6% Preference Shares, "
+                       "$25 par value ABC NYSE Securities registered pursuant to Section 12(g): None")
+    assert cp.parse_cover(only_preference).common is False
+    mixed = only_pref.replace("Securities registered pursuant to Section 12(g)", "Shares, $0.10 par value ABC NYSE Section 12(g)")
+    assert cp.parse_cover(mixed).common is True

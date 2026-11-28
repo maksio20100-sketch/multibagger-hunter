@@ -32,17 +32,20 @@ DATE_RE = re.compile(r"\b(" + "|".join(m.capitalize() for m in MONTHS) + r")\s+(
 AMOUNT_RE = re.compile(r"\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(trillion|billion|million|thousand)?", re.I)
 UNITS = {"trillion": 1e12, "billion": 1e9, "million": 1e6, "thousand": 1e3, None: 1.0}
 COMMON_RE = re.compile(r"\b(common\s+(?:stock|shares)|ordinary\s+shares|class\s+[a-z]\s+common)", re.I)
+# Non-US-style wording: "Shares, $0.10 par value" is the company's ordinary share class. Preferred/preference shares do NOT count.
+PLAIN_SHARES_RE = re.compile(r"(?<!preferred\s)(?<!preference\s)\b(?:registered\s+)?shares,\s*(?:\$|US\$|CHF\s*)?[0-9.]+\s+(?:nominal|par)\s+value", re.I)
 # Some covers lose the dollar sign: "...of the registrant was 972,141,875 ." Accepted only as a fallback, and flagged (see Cover.bare)
 BARE_AMOUNT_RE = re.compile(r"\b(?:was|were|is|of)\s+(?:approximately\s+)?([0-9]{1,3}(?:,[0-9]{3})+)(?![0-9,])", re.I)
 PER_SHARE_RE = re.compile(r"\s*(?:per\s+(?:common\s+)?share|a\s+share|/\s*share)\b", re.I)
 MARK = "☒☐☑□xXoO✓✔"  # check boxes appear as symbols, or as plain letters in some filings: "Yes o No x"
 CHECKED = "☒☑xX✓✔"
-NOT_COMMON_HINT_RE = re.compile(r"\b(preferred|notes?|warrants?|units?|debentures?|depositary)\b", re.I)
+NOT_COMMON_HINT_RE = re.compile(r"\b(preferred|preference|notes?|warrants?|units?|debentures?|depositary)\b", re.I)
 
 
 def html_to_text(raw: str) -> str:
     raw = re.sub(r"<(script|style)\b.*?</\1>", " ", raw, flags=re.S | re.I)
     text = html.unescape(re.sub(r"<[^>]+>", " ", raw)).replace("\xa0", " ")
+    text = re.sub("[\u200b\u200c\u200d\ufeff]", " ", text)  # zero-width characters some filers put between cells
     return re.sub(r"\s+", " ", text)
 
 
@@ -105,7 +108,7 @@ def parse_cover(text: str) -> Cover:
         end = re.search(r"Section\s+12\(g\)", block, re.I)
         block = block[: end.start()] if end else block
         cover.security_titles = block.strip()[:400]
-        cover.common = True if COMMON_RE.search(block) else (False if NOT_COMMON_HINT_RE.search(block) else None)
+        cover.common = True if (COMMON_RE.search(block) or PLAIN_SHARES_RE.search(block)) else (False if NOT_COMMON_HINT_RE.search(block) else None)
     return cover
 
 
