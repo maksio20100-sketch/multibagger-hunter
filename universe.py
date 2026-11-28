@@ -52,6 +52,14 @@ SHELL_COMPANY_FLAG = "SHELL_COMPANY_FLAG"
 NOT_COMMON_STOCK = "NOT_COMMON_STOCK"
 FLOAT_COVER_MISMATCH = "FLOAT_COVER_MISMATCH"
 STALE_FLOAT_AFTER_COVER_DATE = "STALE_FLOAT_AFTER_COVER_DATE"
+# revision r1: confirmed from the company's own filings (see eligibility_filing.py)
+REIT_FROM_FILING = "REIT_FROM_FILING"
+FINANCIAL_COMPANY_FROM_FILING = "FINANCIAL_COMPANY_FROM_FILING"
+UTILITY_FROM_FILING = "UTILITY_FROM_FILING"
+SPAC_FROM_FILING = "SPAC_FROM_FILING"
+DELISTED_COMMON_STOCK = "DELISTED_COMMON_STOCK"
+REGISTRATION_TERMINATED = "REGISTRATION_TERMINATED"
+REPORTING_DELINQUENT = "REPORTING_DELINQUENT"
 
 UNRESOLVED_SUBMISSIONS = "UNRESOLVED_SUBMISSIONS_FETCH"
 UNRESOLVED_FLOAT_FILING = "UNRESOLVED_FLOAT_FILING_NOT_IN_RECENT_LIST"
@@ -60,6 +68,10 @@ UNRESOLVED_COVER = "UNRESOLVED_COVER_PAGE_FETCH"
 UNRESOLVED_COVER_UNPARSED = "UNRESOLVED_COVER_PAGE_UNPARSED"
 UNRESOLVED_COMMON_STOCK = "UNRESOLVED_COMMON_STOCK_UNVERIFIED"
 UNRESOLVED_REVENUE_CONCEPT = "UNRESOLVED_REVENUE_CONCEPT_NOT_RECOGNISED"
+UNRESOLVED_REIT_AMBIGUOUS = "UNRESOLVED_REIT_STATUS_AMBIGUOUS"
+UNRESOLVED_STATUS_NOTICE = "UNRESOLVED_STATUS_NOTICE_UNREADABLE"
+UNRESOLVED_EXCHANGE_NAME = "UNRESOLVED_EXCHANGE_NOT_CONFIRMED_ON_COVER"
+UNRESOLVED_FILING_LIST = "UNRESOLVED_FILING_LIST_UNAVAILABLE"
 
 TIER_CURRENT, TIER_AGING, TIER_STALE = "CURRENT", "AGING", "STALE"
 TEN_K_FORMS = ("10-K", "10-K/A", "10-KT", "10-K405")
@@ -338,6 +350,39 @@ def revenue_facts(raw_facts: Dict[str, Any], as_of: date) -> List[Tuple[date, fl
     return sorted(out)
 
 
+def revenue_basis(raw_facts: Dict[str, Any], as_of: date) -> Dict[str, str]:
+    """Which concept the reported revenue came from, and whether another STANDARD revenue concept at the same fiscal year end is larger.
+
+    The reported figure is the first standard concept that has a value (the audited priority list), which can be a COMPONENT of total
+    revenue (Harley-Davidson excluding financial services, Sarepta excluding collaboration revenue). A flag is raised only when a larger
+    standard concept is actually tagged; a component with no tagged total cannot be detected."""
+    us_gaap = raw_facts.get("facts", {}).get("us-gaap", {})
+    series = revenue_facts(raw_facts, as_of)
+    if not series:
+        return {"revenue_concept_used": "", "revenue_basis_flag": ""}
+    end, value = series[-1][0], series[-1][1]
+    per_concept: Dict[str, float] = {}
+    for name in list(financials.METRICS["revenue"].concepts) + list(FALLBACK_REVENUE_CONCEPTS):
+        newest = None
+        for e in us_gaap.get(name, {}).get("units", {}).get("USD", []):
+            try:
+                start, stop, filed = (date.fromisoformat(e[k]) for k in ("start", "end", "filed"))
+            except (KeyError, ValueError):
+                continue
+            if (stop == end and str(e.get("form", "")).startswith("10-K") and 350 <= (stop - start).days <= 380 and filed <= as_of
+                    and isinstance(e.get("val"), (int, float)) and (newest is None or filed >= newest[0])):
+                newest = (filed, float(e["val"]))
+        if newest:
+            per_concept[name] = newest[1]
+    used = next((n for n, v in per_concept.items() if abs(v - value) < 1), "")
+    larger = {n: v for n, v in per_concept.items() if v > value * 1.02}
+    flag = ""
+    if larger:
+        name, big = max(larger.items(), key=lambda kv: kv[1])
+        flag = f"POSSIBLE_COMPONENT: {name}={big:.0f}"
+    return {"revenue_concept_used": used, "revenue_basis_flag": flag}
+
+
 def fiscal_q2_end(raw: Dict[str, Any], period_end: Optional[date]) -> Optional[date]:
     """End of the fiscal second quarter before the fiscal year ending `period_end`, taken from the company's OWN second-quarter 10-Q
     filings in its company facts (so 52/53-week calendars are handled). Returns None unless exactly one date fits."""
@@ -362,7 +407,8 @@ def fiscal_q2_end(raw: Dict[str, Any], period_end: Optional[date]) -> Optional[d
 
 def evaluate_candidate(cand: Dict[str, Any], cfg: Config,
                        get_facts: Callable[[Dict[str, Any]], Optional[Dict[str, Any]]],
-                       get_cover_text: Callable[[Dict[str, Any]], str]) -> Evaluation:
+                       get_cover_text: Callable[[Dict[str, Any]], str],
+                       filing_checker: Optional[Callable[..., Optional["Evaluation"]]] = None) -> Evaluation:
     """Company-specific checks, cheapest first. Getters raise Unresolved for data problems and return None for a 404."""
     manual = cfg.manual_resolutions.get(str(cand["cik"]))
     if manual:  # an explicit, documented human decision recorded in the (hashed) config
@@ -383,6 +429,8 @@ def evaluate_candidate(cand: Dict[str, Any], cfg: Config,
         return Evaluation("EXCLUDE", REVENUE_NOT_FOUND, {"note": "no annual revenue under the concept names we recognise"})
     latest_end, latest_value, _, _ = series[-1]
     detail = {"annual_periods": len(series), "latest_revenue_usd": latest_value, "latest_revenue_period_end": str(latest_end)}
+    if filing_checker is not None:  # r1 only: label which revenue concept was reported and whether it may be a component
+        detail.update(revenue_basis(raw, cfg.as_of))
     if len(series) < cfg.min_periods:
         return Evaluation("EXCLUDE", SHORT_HISTORY_TRACK, detail)
     if latest_value < cfg.min_revenue:
@@ -400,6 +448,10 @@ def evaluate_candidate(cand: Dict[str, Any], cfg: Config,
         return Evaluation("EXCLUDE", NOT_COMMON_STOCK, dict(detail, registered_securities=cover.security_titles))
     if cover.common is None:
         return Evaluation("UNRESOLVED", UNRESOLVED_COMMON_STOCK, dict(detail, note="could not read the Section 12(b) block"))
+    if filing_checker is not None:  # r1: eligibility the SIC code cannot express (REIT, financial, utility, SPAC, delisted, delinquent)
+        outcome = filing_checker(cand, raw, text, cover, detail)
+        if outcome is not None:
+            return outcome
     tag_date = date.fromisoformat(cand["float_date"])
     q2_end = fiscal_q2_end(raw, date.fromisoformat(cand["period_of_report"]) if cand.get("period_of_report") else None)
     check = cover_page.verify_float(cand["float_value"], tag_date, cover, cfg.cover_tolerance,

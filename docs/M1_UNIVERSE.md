@@ -174,3 +174,44 @@ evidence, with network access blocked, reproduced `universe.csv` and `draw_decis
 common stock. TG Therapeutics is excluded because its cover states a 2024 measurement date (possibly a company typo, not confirmed). The revenue shown in `universe.csv` is the first standard concept and can be a component
 of total revenue (Harley-Davidson, Sarepta); it is used only for the $100M floor and the history count, and period counts can understate history. 11 selected companies use the default industry group, 4 have a float that may
 cover one share class, 4 take their float from an amended filing. Covers of candidates the draw never examined were not read.
+
+## 9. Revision r1: filing-based eligibility (after the owner's review of the final draw)
+
+**What was wrong.** The first draw (r0, commit `46e1294`) enforced the architecture rules (section 4.1 of `ARCHITECTURE.md`: no financials, insurers, REITs, utilities, SPACs; US-listed common stock; files 10-Ks) only through a
+SIC-code proxy and the SEC's current exchange label. Five selected companies broke the rules: Park Hotels & Resorts (a REIT with SIC 7011), Pacira and Integer (acquired: Forms 25 and 15 on the common stock), Accendra (common stock delisted
+by the NYSE on 2026-11-18) and SunPower (third-quarter 10-Q not filed after a late-filing notice). The first independent check missed them because it re-used the config's SIC ranges and the same SEC exchange field: it verified
+conformance to the config, not to the architecture.
+
+**What r1 does** (`eligibility_filing.py`, used only with `build_universe.py --revision r1`; the frozen config, seed, allocation and inputs are unchanged, config hash `547ebeed...`). Each check ends in nothing found, a confirmed
+exclusion with its evidence in `draw_decisions.csv`, or UNRESOLVED (the draw stops):
+REIT (at least 2 first-person REIT statements in the 10-K, or a REIT-specific XBRL concept: `REIT_FROM_FILING`; many mentions without a self-statement: UNRESOLVED), bank / insurer / BDC / SPAC / utility self-statements
+(`FINANCIAL_COMPANY_FROM_FILING`, `SPAC_FROM_FILING`, `UTILITY_FROM_FILING`), a Form 25 or 15 filed after the float filing whose class of security is the common stock (`DELISTED_COMMON_STOCK`, `REGISTRATION_TERMINATED`; a new Form 8-A12B
+within 10 days before or any time after a Form 25 means a transfer, not a delisting; notes, warrants, units, preferred and depositary shares are ignored; an unreadable class stops the draw), timeliness (every fiscal quarter that ended more than 50 days
+ago, and the next fiscal year after 95 days, needs a filed 10-Q / 10-K: `REPORTING_DELINQUENT`), and the exchange printed on the cover (NYSE American is accepted but flagged `EXCHANGE_NYSE_AMERICAN_NOT_NYSE`; an unrecognised exchange stops the draw).
+The notice documents are stored as evidence (kind `status_notice`). `RULES_REVISION` is recorded in the run record.
+
+**Revenue labels.** `revenue_concept_used` and `revenue_basis_flag` are added to the r1 universe file. `POSSIBLE_COMPONENT: <concept>=<value>` marks a reported figure for which a larger standard revenue concept exists for the same fiscal year
+(Harley-Davidson, Sarepta). It cannot detect a component whose total is not tagged.
+
+**Result.** Same seed, order and quotas; each of the five was replaced by the next candidate in its own cell (Holley, Harmony Biosciences, AdaptHealth, Envista, Grand Canyon Education); the other 95 are unchanged. r0 stays in place
+and can still be reproduced (the current code reproduces it byte for byte without `--revision`; so does `git checkout 46e1294`). r1 is in `revisions/r1/` with its own copy of the input manifest (r0's manifest is a strict prefix of it).
+
+**Validation and limits.** The REIT text rule confirmed 6 of 6 known REITs (Ryman, Lamar, Outfront, Iron Mountain, Equinix, Uniti; 16 to 51 self-statements) and flagged none of 5 non-REIT lookalikes (Hilton, Marriott, Boyd, Vail,
+Cable One); all six REITs now carry SIC 6798, so only Park Hotels is a proven REIT with an ordinary SIC. The REIT-specific XBRL concept fired for Park Hotels only (not for the six). The financial-company text rule found an
+Ares Capital BDC and a bank (Zions) but not Southern Company's utility wording (the SIC rule covers utilities; its recall is low). The checks run only on candidates the draw examines. Quota allocation still comes from the dry-run
+population, which contains companies of these kinds; allocation was deliberately not changed. Delinquency is a rule of thumb (50 / 95 days plus 14 days of calendar tolerance) and is recorded with its evidence.
+
+**Owner decisions on r1 (2026-11-28, recorded).** r1 is approved and is the **active engineering universe**; r0 is **superseded** (kept in place and in Git history, never deleted or edited). The owner approved four decisions:
+(1) NYSE American is accepted and flagged; (2) NerdWallet, S&P Global, Harley-Davidson and Deere are kept as eligible (a principal-business reading of "financial company"); (3) the timeliness thresholds stand, and they are
+**engineering eligibility rules, not SEC compliance determinations**; (4) the frozen configuration stays unchanged (the new rules live in code and are recorded as `eligibility_rules_revision` in the run record).
+The files `data/universe/active_universe.json` and `data/universe/ACTIVE_AND_SUPERSEDED.md` state this in machine-readable and human-readable form; `data/universe/engineering_v1/SUPERSEDED_R0.md` marks r0.
+
+**Raw audit and validation evidence.** The delisting notices read during the audit (14 documents) and the validation set (14 10-K documents of known REITs, lookalikes, a BDC, a bank and a utility; 28 files, about 80 MB uncompressed) were
+collected outside the draw manifest. They are stored in the content-addressed evidence folder and listed with their SHA-256 fingerprints, source URLs and retrieval times in
+`data/universe/engineering_v1/verification/audit_evidence_manifest.csv`; the recorded validation results are in `verification/validation_results/`. The companyfacts and filing lists used for the XBRL part of the validation were live data and were not kept.
+
+**Remaining limitations (M1 is not being expanded).** (a) The REIT rule is proven on six REITs that now carry SIC 6798 and on Park Hotels (the only known REIT with an ordinary SIC); the REIT-specific XBRL tag fired for Park Hotels only.
+(b) The utility text rule has low recall (the SIC rule is the main utility filter). (c) The checks run only on candidates the draw examines, and quota allocation still comes from the dry-run population, which contains companies of the excluded kinds.
+(d) Delisting and delinquency are judged from the filing list at the snapshot date and can change within days. (e) The reported revenue can be a component of total revenue; the label only catches a component when a larger standard concept is tagged.
+(f) Float is a size proxy and 84 of 100 floats are AGING. (g) Exchange eligibility uses the cover name plus the SEC label; Ring Energy (NYSE American) is flagged, not excluded.
+(h) Classifying a company as a "financial company" or "utility" depends on the filing's own words and the SIC code; borderline cases were decided by the owner, as above.

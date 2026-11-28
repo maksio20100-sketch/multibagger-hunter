@@ -11,6 +11,7 @@ Final draw (only after the configuration and seed are frozen and committed):   d
 
 import argparse
 import json
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,6 +49,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--evidence-dir", type=Path, default=EVIDENCE)
+    parser.add_argument("--revision", default=None, help="write/read a corrected REVISION of this universe under revisions/<name> "
+                        "(same config, seed and allocation; r1 rules: filing-based eligibility). The original is never touched.")
     sub = parser.add_subparsers(dest="command", required=True)
     c = sub.add_parser("collect"); c.add_argument("--limit", type=int, default=None, help="only crawl the first N candidates (testing)")
     sub.add_parser("report")
@@ -57,6 +60,14 @@ def main() -> None:
 
     cfg = U.load_config(args.config)
     out_dir = out_dir_for(cfg)
+    if args.revision:
+        if args.command in ("collect", "report"):
+            sys.exit("REFUSED: `collect` and `report` work on the original universe version; a revision only re-decides from its inputs.")
+        base, out_dir = out_dir, out_dir / "revisions" / args.revision
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("inputs.csv", "config.json"):  # the revision starts from a COPY of the original's frozen inputs; the original stays untouched
+            if not (out_dir / name).exists():
+                shutil.copy2(base / name, out_dir / name)
     manifest = open_manifest(cfg, out_dir)
 
     if args.command == "collect":
@@ -98,14 +109,14 @@ def main() -> None:
     collector = I.Collector(manifest, args.evidence_dir, cfg.sha256, fetch=None if args.offline else sec_client.fetch_bytes,
                             offline=args.offline)
     try:
-        result = B.run_final_draw(cfg, rows, collector)
+        result = B.run_final_draw(cfg, rows, collector, filing_checks=bool(args.revision))
     except U.Unresolved as exc:
         sys.exit(f"REFUSED: {exc}")
     except I.CollectionBlocked as exc:
         sys.exit(f"STOPPED: the SEC refused a request (403): {exc}. Re-run later; finished work is kept.")
     prov = provenance.git_provenance(ROOT)
     B.write_draw_outputs(out_dir, cfg, result, manifest, prov.csv_fields(), collector.requests_made,
-                         datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                         datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), revision_mode=bool(args.revision))
     print("draw complete" if result.complete else f"draw BLOCKED on {result.blocked_on}; fix and re-run (nothing was skipped)")
     sys.exit(0 if result.complete else 2)
 

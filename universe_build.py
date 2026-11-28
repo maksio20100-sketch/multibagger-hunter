@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import cover_page
+import eligibility_filing as EF
 import sec_client
 import universe as U
 import universe_inputs as I
@@ -319,7 +320,73 @@ def _main_document_name(index_json: Dict[str, Any]) -> Optional[str]:
     return max(docs, key=lambda i: int(i.get("size") or 0))["name"] if docs else None
 
 
-def make_evaluator(cfg: U.Config, collector: I.Collector) -> Callable[[Dict[str, Any]], U.Evaluation]:
+def make_filing_checker(cfg: U.Config, collector: I.Collector):
+    """Revision r1: eligibility from the company's own filings. Returns an Evaluation to stop on, or None to continue."""
+    def check(cand: Dict[str, Any], raw: Dict[str, Any], text: str, cover: "cover_page.Cover", detail: Dict[str, Any]):
+        info: Dict[str, Any] = {"rules_revision": EF.RULES_REVISION}
+        detail["eligibility"] = info
+
+        def stop(status: str, reason: str) -> U.Evaluation:
+            return U.Evaluation(status, reason, detail)
+
+        # 1. REIT
+        concept_names = [n for tax, concepts in raw.get("facts", {}).items() if tax != "dei" for n in concepts]
+        reit = EF.reit_assessment(text, concept_names)
+        info["reit"] = {k: reit[k] for k in ("verdict", "self_statements", "mentions", "xbrl_concepts")}
+        if reit["verdict"] == "CONFIRMED":
+            return stop("EXCLUDE", U.REIT_FROM_FILING)
+        if reit["verdict"] == "AMBIGUOUS":
+            return stop("UNRESOLVED", U.UNRESOLVED_REIT_AMBIGUOUS)
+        # 2. financial company, insurer, BDC, SPAC, utility (first-person statements only)
+        kind = EF.registrant_kind_assessment(text)
+        if kind:
+            info["registrant_kind"] = kind["label"]
+            info["registrant_kind_evidence"] = kind["evidence"]
+            return stop("EXCLUDE", kind["reason"])
+        # 3. still listed and reporting: the filing list from stored evidence
+        outcome, sub = collector.json("submissions", str(cand["cik"]), submissions_url(cand["cik"]))
+        if outcome != I.OK:
+            return stop("UNRESOLVED", U.UNRESOLVED_FILING_LIST)
+        recent = sub.get("filings", {}).get("recent", {})
+        notices = EF.candidate_notices(recent, cand["float_filing_date"], cfg.as_of)
+        considered = []
+        for n in notices:
+            name = EF.raw_notice_document_name(n["document"])
+            url = I.FILING_DOC_URL.format(cik=cand["cik"], accn_nodash=n["accession"].replace("-", ""), name=name)
+            result = collector.get("status_notice", n["accession"], url, lambda c: len(c) > 200)
+            if result.outcome != I.OK:
+                info["status_notices"] = considered
+                return stop("UNRESOLVED", U.UNRESOLVED_STATUS_NOTICE)
+            kind_of_class = EF.security_class_kind(EF.notice_class_segment(name, result.content))
+            considered.append({"form": n["form"], "date": n["date"], "class": kind_of_class, "relisted": n["relisted"]})
+            if kind_of_class == "UNKNOWN":
+                info["status_notices"] = considered
+                return stop("UNRESOLVED", U.UNRESOLVED_STATUS_NOTICE)
+            if kind_of_class == "COMMON":
+                if n["form"].startswith("15"):
+                    info["status_notices"] = considered
+                    return stop("EXCLUDE", U.REGISTRATION_TERMINATED)
+                if not n["relisted"]:
+                    info["status_notices"] = considered
+                    return stop("EXCLUDE", U.DELISTED_COMMON_STOCK)
+        info["status_notices"] = considered
+        timely = EF.timeliness(recent, cand["period_of_report"], cfg.as_of)
+        info["timeliness"] = timely
+        if not timely["ok"]:
+            return stop("EXCLUDE", U.REPORTING_DELINQUENT)
+        # 4. exchange printed on the cover (NYSE American is accepted but flagged: the SEC labels it plain "NYSE")
+        names = EF.cover_exchanges(cover)
+        exchange = EF.exchange_assessment(names)
+        info["cover_exchanges"] = names
+        if exchange["unrecognised_only"]:
+            return stop("UNRESOLVED", U.UNRESOLVED_EXCHANGE_NAME)
+        if exchange["nyse_american"]:
+            info["exchange_flag"] = "EXCHANGE_NYSE_AMERICAN_NOT_NYSE"
+        return None
+    return check
+
+
+def make_evaluator(cfg: U.Config, collector: I.Collector, filing_checks: bool = False) -> Callable[[Dict[str, Any]], U.Evaluation]:
     def get_facts(cand: Dict[str, Any]):
         outcome, data = collector.json("companyfacts", str(cand["cik"]), sec_client.COMPANYFACTS_URL.format(cik=f"{cand['cik']:010d}"))
         if outcome == I.OK:
@@ -342,7 +409,8 @@ def make_evaluator(cfg: U.Config, collector: I.Collector) -> Callable[[Dict[str,
             raise U.Unresolved(U.UNRESOLVED_COVER, f"10-K document for {accn} not available ({result.outcome})")
         return cover_page.html_to_text(result.content.decode("utf-8", errors="replace"))
 
-    return lambda cand: U.evaluate_candidate(cand, cfg, get_facts, get_cover_text)
+    checker = make_filing_checker(cfg, collector) if filing_checks else None
+    return lambda cand: U.evaluate_candidate(cand, cfg, get_facts, get_cover_text, filing_checker=checker)
 
 
 def population_for_draw(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -356,13 +424,13 @@ def population_for_draw(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             for r in rows if r["decision"] == "POPULATION"]
 
 
-def run_final_draw(cfg: U.Config, rows: List[Dict[str, Any]], collector: I.Collector) -> U.DrawResult:
+def run_final_draw(cfg: U.Config, rows: List[Dict[str, Any]], collector: I.Collector, filing_checks: bool = False) -> U.DrawResult:
     """Refuses to start while any candidate is UNRESOLVED at the population stage, so nothing is silently skipped."""
     unresolved = [r for r in rows if r["decision"] == "UNRESOLVED"]
     if unresolved:
         raise U.Unresolved("POPULATION_HAS_UNRESOLVED", f"{len(unresolved)} candidates are UNRESOLVED; resolve them (re-run collect) first")
     allocation = compute_allocation(rows, cfg)
-    return U.run_draw(population_for_draw(rows), allocation, cfg.bucket_names, cfg.seed, make_evaluator(cfg, collector))
+    return U.run_draw(population_for_draw(rows), allocation, cfg.bucket_names, cfg.seed, make_evaluator(cfg, collector, filing_checks))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -375,11 +443,12 @@ UNIVERSE_COLUMNS = [
     "float_source", "cover_verification", "cover_value_text", "latest_annual_revenue_usd", "latest_revenue_period_end",
     "annual_periods", "flags", "draw_cell", "selection_key", "examined_index",
 ]
+UNIVERSE_COLUMNS_R1 = UNIVERSE_COLUMNS + ["revenue_concept_used", "revenue_basis_flag", "cover_exchanges", "eligibility_rules_revision"]
 DECISION_COLUMNS = ["bucket", "industry_group", "examined_index", "cik", "outcome", "reason", "detail_json"]
 
 
 def write_draw_outputs(out_dir: Path, cfg: U.Config, result: U.DrawResult, manifest: I.Manifest, provenance: Dict[str, Any],
-                       requests_this_run: int, created_utc: str) -> None:
+                       requests_this_run: int, created_utc: str, revision_mode: bool = False) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     decisions_path = out_dir / "draw_decisions.csv"
     with open(decisions_path, "w", newline="", encoding="utf-8") as handle:
@@ -393,7 +462,7 @@ def write_draw_outputs(out_dir: Path, cfg: U.Config, result: U.DrawResult, manif
         order = {b: i for i, b in enumerate(cfg.bucket_names)}
         selected = sorted(result.selected, key=lambda c: (order[c["bucket"]], c["industry_group"], c["selection_key"]))
         with open(out_dir / "universe.csv", "w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=UNIVERSE_COLUMNS, lineterminator="\n")
+            writer = csv.DictWriter(handle, fieldnames=UNIVERSE_COLUMNS_R1 if revision_mode else UNIVERSE_COLUMNS, lineterminator="\n")
             writer.writeheader()
             for c in selected:
                 ev = c["evaluation"]
@@ -412,10 +481,15 @@ def write_draw_outputs(out_dir: Path, cfg: U.Config, result: U.DrawResult, manif
                     "cover_verification": ev.get("cover_status", ""), "cover_value_text": ev.get("cover_value_text", ""),
                     "latest_annual_revenue_usd": f"{ev['latest_revenue_usd']:.0f}" if "latest_revenue_usd" in ev else "",
                     "latest_revenue_period_end": ev.get("latest_revenue_period_end", ""), "annual_periods": ev.get("annual_periods", ""),
-                    "flags": c["flags"] + (";FLOAT_DATE_CORRECTED_FROM_COVER" if ev.get("cover_status") == "VERIFIED_DATE_CORRECTED" else "")
+                    "flags": c["flags"] + (";" + ev["eligibility"]["exchange_flag"] if ev.get("eligibility", {}).get("exchange_flag") else "")
+                    + (";" + "REVENUE_" + ev["revenue_basis_flag"].split(":")[0] if ev.get("revenue_basis_flag") else "")
+                    + (";FLOAT_DATE_CORRECTED_FROM_COVER" if ev.get("cover_status") == "VERIFIED_DATE_CORRECTED" else "")
                     + (";FLOAT_DATE_DERIVED_NOT_STATED_ON_COVER" if ev.get("cover_status", "").startswith("VERIFIED_DATE_DERIVED") else "")
                     + (";FLOAT_DATE_CORRECTED_BY_DERIVATION" if ev.get("cover_status") == "VERIFIED_DATE_DERIVED_CORRECTED" else ""),
-                    "draw_cell": c["draw_cell"], "selection_key": c["selection_key"], "examined_index": c["examined_index"]})
+                    "draw_cell": c["draw_cell"], "selection_key": c["selection_key"], "examined_index": c["examined_index"],
+                    **({"revenue_concept_used": ev.get("revenue_concept_used", ""), "revenue_basis_flag": ev.get("revenue_basis_flag", ""),
+                        "cover_exchanges": ";".join(ev.get("eligibility", {}).get("cover_exchanges", [])),
+                        "eligibility_rules_revision": ev.get("eligibility", {}).get("rules_revision", "")} if revision_mode else {})})
     record = {
         "universe_id": cfg.universe_id, "complete": result.complete, "created_utc": created_utc,
         "config_sha256": cfg.sha256, "input_manifest_fingerprint": manifest.fingerprint(), "seed": cfg.seed, "as_of_date": str(cfg.as_of),
@@ -424,4 +498,6 @@ def write_draw_outputs(out_dir: Path, cfg: U.Config, result: U.DrawResult, manif
         "blocked_on": result.blocked_on, "network_requests_this_run": requests_this_run, "code": provenance,
         "reproduction": "Re-run `draw --offline` against the stored evidence and the same config: the result must be byte-identical.",
         "purpose_statement": cfg.raw["purpose_statement"]}
+    if revision_mode:
+        record["eligibility_rules_revision"] = EF.RULES_REVISION
     (out_dir / "run_record.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
