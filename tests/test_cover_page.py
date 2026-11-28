@@ -217,11 +217,84 @@ def test_a_cover_with_no_date_and_no_second_quarter_wording_is_never_derived():
     assert cp.verify_float(59.3e9, date(2025, 4, 30), cover, derived_date=date(2025, 4, 30)).status == "UNPARSED"
 
 
-def test_second_quarter_last_business_day_from_the_fiscal_year_end():
-    assert cp.second_quarter_last_business_day("1031", date(2025, 4, 30)) == date(2025, 4, 30)   # Synopsys: Wednesday
-    assert cp.second_quarter_last_business_day("1231", date(2025, 6, 30)) == date(2025, 6, 30)   # calendar-year company
-    assert cp.second_quarter_last_business_day("0630", date(2025, 12, 31)) == date(2025, 12, 31) # December: the year does not roll over
-    assert cp.second_quarter_last_business_day("0331", date(2025, 9, 30)) == date(2025, 9, 30)
-    assert cp.second_quarter_last_business_day("0831", date(2025, 2, 28)) == date(2025, 2, 28)   # Feb 28, 2025 is a Friday
-    assert cp.second_quarter_last_business_day("0831", date(2026, 2, 27)) == date(2026, 2, 27)   # Feb 28, 2026 is a Saturday -> Friday 27
-    assert cp.second_quarter_last_business_day("", date(2025, 4, 30)) is None
+def test_second_quarter_last_business_day_is_computed_from_the_filings_own_fiscal_period_end():
+    assert cp.second_quarter_last_business_day(date(2025, 10, 31)) == date(2025, 4, 30)    # Synopsys: Wednesday
+    assert cp.second_quarter_last_business_day(date(2025, 12, 31)) == date(2025, 6, 30)    # calendar-year company
+    assert cp.second_quarter_last_business_day(date(2026, 6, 30)) == date(2025, 12, 31)    # ADP: the year rolls back
+    assert cp.second_quarter_last_business_day(date(2026, 3, 31)) == date(2025, 9, 30)
+    assert cp.second_quarter_last_business_day(date(2026, 1, 31)) == date(2025, 7, 31)     # Urban Outfitters: NOT 2026-07-31
+    assert cp.second_quarter_last_business_day(date(2026, 8, 31)) == date(2026, 2, 27)     # Feb 28, 2026 is a Saturday -> Friday 27
+    assert cp.second_quarter_last_business_day(None) is None
+
+
+def test_a_tagged_date_with_the_right_month_but_the_wrong_year_is_not_confirmed_by_the_derivation():
+    cover = cp.parse_cover(SYNOPSYS)
+    derived = cp.second_quarter_last_business_day(date(2025, 10, 31))   # 2025-04-30
+    assert cp.verify_float(59.3e9, date(2026, 4, 30), cover, derived_date=derived).status == "UNPARSED"
+
+
+# REAL cover sentences (excerpted) from the final draw. Each failed or was misread by an earlier parser; all are (value, measured date).
+REAL_FLOAT_SENTENCES = [
+    ("As of June 30, 2025, the last business day of the registrant's most recently completed second fiscal quarter, the number of outstanding "
+     "common shares was 35,910,297. As of such date, the aggregate market value of the common shares held by non-affiliates, based on the "
+     "closing price per share on the New York Stock Exchange on such date of $38.83, was approximately $ 1.4 billion. As of February 19, "
+     "2026, there were 35,667,045 common shares outstanding.", 1.4e9, date(2025, 6, 30)),                                   # Benchmark
+    ("Aggregate market value of Common Stock ($0.50 par value) held by non-affiliates on June 30, 2025 based on the closing price on June 30, "
+     "2025: approximately $ 198,051,000,000 . Documents Incorporated by Reference", 198_051_000_000, date(2025, 6, 30)),   # Merck (par value first)
+    ("The aggregate market value of the voting and non-voting common equity held by non-affiliates of the registrant, based on the closing "
+     "price of $5.50 for a share of the registrant's Class A common stock on June 30, 2025 (the last business day), as reported by the Nasdaq "
+     "Global Market, was approximately $ 240.3 million. Shares of Class A common stock held by each executive officer", 240.3e6,
+     date(2025, 6, 30)),                                                                                                     # Backblaze (price first)
+    ("The aggregate market value of Common Stock held by non-affiliates of the registrant (27,625,157 shares), based on the closing price of "
+     "the registrant's Common Stock as reported on the Nasdaq Global Select Market on December 27, 2025 of $73.46, was $ 2,029,344,033 . For "
+     "purposes of this computation", 2_029_344_033, date(2025, 12, 27)),                                                    # Synaptics
+    ("There were 40,083,300 shares of common stock outstanding as of March 2, 2026. The aggregate market value of the Registrant's common "
+     "equity held by non-affiliates was approximately $ 360.4 million as of June 30, 2025, the last business day of the Registrant's most "
+     "recently completed second fiscal quarter, based upon the last reported sales price.", 360.4e6, date(2025, 6, 30)),   # Orion (date after amount)
+    ("The aggregate market value of voting common stock held by non-affiliates of the registrant was approximately $ 2.5 billion as of June "
+     "30, 2024, based on the closing sale price. There were 159,688,256 shares outstanding as of February 25, 2026.", 2.5e9,
+     date(2024, 6, 30)),                                                                                                     # TG Therapeutics (cover says 2024)
+    ("Based on the closing sale price on June 30 , 2025, of the registrant's Common Stock, the last business day of the registrant's most "
+     "recently completed second fiscal quarter, the aggregate market value of the voting stock held by non-affiliates of the registrant was "
+     "$ 42,899,749,759 . The number of shares outstanding was 79,624,034 on February 13, 2026.", 42_899_749_759,
+     date(2025, 6, 30)),                                                                                                     # IDEXX ("June 30 , 2025")
+    ("The aggregate market value of the registrant's common stock held by non-affiliates of the registrant was $ 6.8 billion, based on the "
+     "closing price on September 30, 2025, the last day of business of the registrant's most recently completed second fiscal quarter. The "
+     "number of shares outstanding at May 22, 2026 was 219,918,196 .", 6.8e9, date(2025, 9, 30)),                          # Kyndryl
+]
+
+
+@pytest.mark.parametrize("text,value,when", REAL_FLOAT_SENTENCES)
+def test_real_float_sentences_give_the_float_and_its_measurement_date_and_never_a_price_or_a_shares_outstanding_date(text, value, when):
+    cover = cp.parse_cover(text)
+    assert cover.value == pytest.approx(value) and cover.measured == when
+
+
+def test_a_cover_with_no_date_never_borrows_the_shares_outstanding_date():
+    # ADP and PLAYSTUDIOS: the float's day is only described; the only calendar date on the cover is the share-count date
+    for text in ("The aggregate market value of the voting and non-voting common equity held by non-affiliates as of the last business day "
+                 "of the Registrant's most recently completed second fiscal quarter was approximately $ 103,569,897,016 . On July 31, 2026 "
+                 "there were 397,262,737 shares of Common Stock outstanding.",
+                 "The aggregate market value of the Class A common stock held by non-affiliates, computed by reference to the closing price on "
+                 "the last business day of the registrant's most recently completed second fiscal quarter was approximately $ 116.4 million. "
+                 "As of March 20, 2026, there were 111,856,897 shares outstanding."):
+        cover = cp.parse_cover(text)
+        assert cover.value is not None and cover.measured is None and cover.second_quarter_phrase is True
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("whether the registrant is a shell company (as defined in Rule 12b-2 of the Act). ☐ Yes ☒ No The aggregate", False),        # boxes before labels
+    ("whether the registrant is a shell company (as defined in Rule 12b-2 of the Act). ☐ Yes ☐ No The aggregate", None),
+    ("whether the Registrant is a shell company (as defined in Rule 12b-2 of the Act). Y es ☐ No ☑ The aggregate", False),        # "Y es"
+    ("whether the Registrant is a shell company (as defined in Rule 12b-2 of the Exchange Act). Yes o . No þ . The aggregate", False),
+    ("whether the registrant is a shell company (as defined in Rule 12b-2 of the Act). Yes ☐ No ⌧ The aggregate", False),
+    ("whether the registrant is a shell company (as defined in Rule 12b-2 of the Act). Yes ý No ¨ The aggregate", True),
+    ("whether the registrant is a shell company (as defined in Rule 12b-2 of the Act). ☒ Yes ☐ No The aggregate", True),
+])
+def test_shell_company_box_in_the_wordings_real_filers_use(text, expected):
+    assert cp.parse_cover(text).shell is expected
+
+
+def test_an_implausibly_small_cover_amount_is_never_a_reason_to_exclude():
+    cover = cp.parse_cover("The aggregate market value held by non-affiliates was $0.50 in total.")
+    assert cp.verify_float(1.98e11, date(2025, 6, 30), cover).status == "UNPARSED"

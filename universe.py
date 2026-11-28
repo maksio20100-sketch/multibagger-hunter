@@ -328,6 +328,7 @@ def evaluate_candidate(cand: Dict[str, Any], cfg: Config,
     except Unresolved as exc:
         return Evaluation("UNRESOLVED", exc.reason, dict(detail, message=str(exc)))
     cover = cover_page.parse_cover(text)
+    detail["shell_box"] = {True: "YES", False: "NO", None: "UNREAD"}[cover.shell]  # UNREAD is recorded, never silently treated as "no"
     if cover.shell is True:
         return Evaluation("EXCLUDE", SHELL_COMPANY_FLAG, detail)
     if cover.common is False:
@@ -336,7 +337,8 @@ def evaluate_candidate(cand: Dict[str, Any], cfg: Config,
         return Evaluation("UNRESOLVED", UNRESOLVED_COMMON_STOCK, dict(detail, note="could not read the Section 12(b) block"))
     tag_date = date.fromisoformat(cand["float_date"])
     check = cover_page.verify_float(cand["float_value"], tag_date, cover, cfg.cover_tolerance,
-                                    derived_date=cover_page.second_quarter_last_business_day(cand.get("fiscal_year_end", ""), tag_date))
+                                    derived_date=cover_page.second_quarter_last_business_day(
+                                        date.fromisoformat(cand["period_of_report"]) if cand.get("period_of_report") else None))
     detail.update(cover_status=check.status, cover_value_text=cover.value_text,
                   cover_date=str(check.cover_date) if check.cover_date else "", cover_detail=check.detail)
     if check.status == "UNPARSED":

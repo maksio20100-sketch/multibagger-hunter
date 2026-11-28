@@ -349,7 +349,7 @@ def population_for_draw(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{"cik": int(r["cik"]), "name": r["name"], "tickers": r["tickers"], "bucket": r["bucket"],
              "industry_group": r["industry_group"], "float_value": float(r["float_usd"]), "float_date": r["float_measured"],
              "float_accn": r["float_filing_accession"], "float_tier": r["float_tier"], "flags": ";".join(r["flags"]),
-             "fiscal_year_end": r.get("fiscal_year_end", ""),
+             "period_of_report": r.get("float_filing_period_of_report", ""),
              "sic": r["sic"], "sic_description": r["sic_description"], "float_filing_form": r["float_filing_form"],
              "float_filing_date": r["float_filing_date"], "float_acceptance_utc": r["float_acceptance_utc"],
              "primary_document": r["float_primary_document"]}
