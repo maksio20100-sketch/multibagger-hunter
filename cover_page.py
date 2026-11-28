@@ -32,6 +32,9 @@ DATE_RE = re.compile(r"\b(" + "|".join(m.capitalize() for m in MONTHS) + r")\s+(
 AMOUNT_RE = re.compile(r"\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(trillion|billion|million|thousand)?", re.I)
 UNITS = {"trillion": 1e12, "billion": 1e9, "million": 1e6, "thousand": 1e3, None: 1.0}
 COMMON_RE = re.compile(r"\b(common\s+(?:stock|shares)|ordinary\s+shares|class\s+[a-z]\s+common)", re.I)
+PER_SHARE_RE = re.compile(r"\s*(?:per\s+(?:common\s+)?share|a\s+share|/\s*share)\b", re.I)
+MARK = "☒☐☑□xXoO✓✔"  # check boxes appear as symbols, or as plain letters in some filings: "Yes o No x"
+CHECKED = "☒☑xX✓✔"
 NOT_COMMON_HINT_RE = re.compile(r"\b(preferred|notes?|warrants?|units?|debentures?|depositary)\b", re.I)
 
 
@@ -64,7 +67,9 @@ def parse_cover(text: str) -> Cover:
     phrase = re.search(r"aggregate\s+market\s+value", text, re.I)
     if phrase:
         window_start = max(0, phrase.start() - 150)
-        amount = next((a for a in AMOUNT_RE.finditer(text, phrase.start(), phrase.start() + 1200)), None)
+        # a per-share price ("$0.79 per share") is the stock price, not the float: skip it
+        amount = next((a for a in AMOUNT_RE.finditer(text, phrase.start(), phrase.start() + 1200)
+                       if not PER_SHARE_RE.match(text, a.end())), None)
         if amount:
             number, unit = amount.group(1), (amount.group(2) or "").lower() or None
             decimals = len(number.split(".")[1]) if "." in number else 0
@@ -77,11 +82,11 @@ def parse_cover(text: str) -> Cover:
                 if parsed:
                     cover.measured = parsed
                     break
-    shell = re.search(r"shell\s+company[^☒☐☑□]{0,200}?Yes\s*([☒☐☑□])\s*No\s*([☒☐☑□])", text, re.I)
+    shell = re.search(r"shell\s+company[^☒☐☑□]{0,200}?Yes\s*([" + MARK + r"])\s*No\s*([" + MARK + r"])(?![A-Za-z])", text, re.I)
     if shell:
-        yes_checked, no_checked = shell.group(1) in "☒☑", shell.group(2) in "☒☑"
+        yes_checked, no_checked = shell.group(1) in CHECKED, shell.group(2) in CHECKED
         cover.shell = True if yes_checked and not no_checked else (False if no_checked and not yes_checked else None)
-    block_start = re.search(r"Securities\s+registered\s+pursuant\s+to\s+Section\s+12\(b\)", text, re.I)
+    block_start = re.search(r"Securities\s+registered\s+(?:pursuant\s+to|under)\s+Section\s+12\(b\)", text, re.I)
     if block_start:
         block = text[block_start.end(): block_start.end() + 900]
         end = re.search(r"Section\s+12\(g\)", block, re.I)

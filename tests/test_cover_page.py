@@ -95,3 +95,34 @@ def test_registered_security_class():
 def test_html_is_converted_to_plain_text():
     text = cp.html_to_text("<html><body><p>The&nbsp;aggregate <b>market</b> value</p><script>x=1</script></body></html>")
     assert text == " The aggregate market value " or text.strip() == "The aggregate market value"
+
+
+# A REAL cover (Ring Energy's FY2025 10-K, excerpted). Found during the final draw: it uses "registered under" (not "pursuant to"),
+# plain letters for the check boxes ("Yes o No x"), and states the per-share price BEFORE the float amount.
+RING = ("Securities registered under Section 12(b) of the Exchange Act: Title of Each Class Trading Symbol Name of Each Exchange on Which "
+        "Registered Common Stock, par value $0.001 REI NYSE American Securities registered under Section 12(g) of the Exchange Act: None "
+        "Indicate by check mark whether the registrant is shell company (as defined in Rule 12b-2 of the Act). Yes o No x "
+        "As of June 30, 2025, the aggregate market value of the common voting stock held by non-affiliates of the registrant, based upon "
+        "the closing stock price on that day on the NYSE American of $0.79 per share, was $ 155,602,776 . As of March 4, 2026, the "
+        "registrant had outstanding 209,395,110 shares of common stock ($0.001 par value).")
+
+
+def test_real_cover_with_letter_check_boxes_registered_under_wording_and_a_per_share_price():
+    cover = cp.parse_cover(RING)
+    assert cover.value == 155_602_776 and cover.measured == date(2025, 6, 30)  # the float, not the $0.79 share price
+    assert cover.shell is False
+    assert cover.common is True
+    assert cp.verify_float(155_602_776.0, date(2025, 6, 30), cover).status == "VERIFIED"
+
+
+def test_letter_check_boxes_are_read_in_both_directions_and_never_guessed():
+    assert cp.parse_cover("registrant is a shell company (as defined in Rule 12b-2). Yes x No o").shell is True
+    assert cp.parse_cover("registrant is a shell company (as defined in Rule 12b-2). Yes o No x").shell is False
+    assert cp.parse_cover("shell company Yes o No o").shell is None   # nothing checked: unknown, not "no"
+    assert cp.parse_cover("shell company Yes x No x").shell is None   # both checked: unknown
+
+
+def test_a_cover_that_only_states_a_per_share_price_is_UNPARSED_not_mistaken_for_the_float():
+    cover = cp.parse_cover("As of June 30, 2025, the aggregate market value held by non-affiliates, at $0.79 per share, was not computed.")
+    assert cover.value is None
+    assert cp.verify_float(155_602_776.0, date(2025, 6, 30), cover).status == "UNPARSED"
