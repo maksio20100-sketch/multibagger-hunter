@@ -156,6 +156,13 @@ class Collector:
             return Fetched(MISSING, None, "not in stored evidence and network access is disabled")
         return self._download(kind, key, url, validator)
 
+    def get_fresh(self, kind: str, key: str, url: str, validator: Optional[Callable[[bytes], bool]] = None) -> Fetched:
+        """Always ask the SEC again, even if this address was fetched before (polling a filing list, re-reading company facts).
+        Same budget, spacing and stop-on-403 rules as `get`; every attempt is recorded in the manifest as a new row."""
+        if self.offline or self.fetch is None:
+            return Fetched(MISSING, None, "network access is disabled")
+        return self._download(kind, key, url, validator)
+
     def _record(self, kind: str, key: str, url: str, outcome: str, status: Any = "", size: Any = "", sha: str = "",
                 error: str = "", headers: Optional[Dict[str, str]] = None) -> None:
         row = {"kind": kind, "key": key, "url": url, "outcome": outcome, "http_status": status, "bytes": size, "sha256": sha,

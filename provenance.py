@@ -25,7 +25,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 GENERATED_PREFIXES = ("data/", "evidence/", "reports/", ".sec_cache/")
 MAX_PATHS_RECORDED = 10
@@ -105,3 +105,18 @@ def git_provenance(root: Path, run: Optional[Callable[[List[str]], str]] = None)
     except Exception:
         return Provenance()  # git unavailable: say "unknown" instead of guessing
     return summarize(commit, parse_porcelain(status))
+
+
+def environment_fingerprint() -> Dict[str, Any]:
+    """Which Python and which installed packages produced a result (the "software environment" half of provenance, ARCHITECTURE U18).
+
+    `sha256` covers the Python version and the sorted list of installed distributions with their versions; it does not include the
+    machine, so the same environment gives the same fingerprint anywhere."""
+    import hashlib
+    import platform
+    from importlib import metadata
+
+    packages = sorted(f"{d.metadata['Name'].lower()}=={d.version}" for d in metadata.distributions() if d.metadata["Name"])
+    text = platform.python_version() + "\n" + "\n".join(packages)
+    return {"python": platform.python_version(), "platform": platform.platform(), "packages": len(packages),
+            "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}

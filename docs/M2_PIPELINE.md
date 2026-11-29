@@ -1,6 +1,6 @@
 # M2: the automated financial-data pipeline
 
-Status: **M2.1 approved by the owner on 2026-11-29 and committed locally (nothing pushed or deployed).** M2.2 onwards has not started.
+Status: **M2.1 approved (2026-11-29). M2.2 (incremental pipeline) is implemented and committed locally; M2.3 (annual dataset, consolidated revenue, freshness) is in progress. Nothing is pushed, deployed or published remotely, and no production automation is enabled.**
 Approved architecture, decisions and safeguards: see the M2 proposal and checkpoints in the project history; this file records what exists.
 
 ## M2.1 in one paragraph
@@ -67,3 +67,37 @@ not recorded per filing) and our observation time.
 * `data/m2-ledger-engineering-v1` (local branch, based on the M2.1 code commit): the seeded ledger (`data/ledger_engineering_v1/`) and its verification outputs
   (`data/pipeline_verification/m2_1/`). It is not an approved remote publication; durable evidence publication is a later checkpoint.
 * The seeded ledger was regenerated offline from clean, committed source code; its snapshot row records `source_dirty = false` and the code commit.
+
+
+## M2.2: the incremental pipeline (`pipeline_engine.py`, `pipeline_state.py`, `publish_target.py`, `scripts/pipeline_run.py`)
+
+**One run:** take the writer lease (and the local lock) -> recover or restore -> for each company, stalest first, within a request budget (400) and a time cap:
+POLL the filing list (1 GET), DETECT (compare with the ledger over the window the `recent` block covers), CAPTURE only if something changed or a recheck is due
+(one journalled transaction) -> snapshot row (one per run that captured anything) -> checkpoint -> gate -> LATEST_VERIFIED.
+
+* **Delayed facts:** a new periodic filing whose facts are not yet in the SEC company-facts data is PENDING, rechecked on a CALENDAR schedule (days 1, 2, 3, 7 after detection;
+  a skipped or dropped run just catches up); then FACTS_MISSING. A filing with `isXBRL = 0` is not expected to have facts. After capture a **7-day settle recheck** and a
+  **30-day reconciliation** (at most 5 companies a run, oldest first) re-read the facts; differences become ledger events dated by OUR observation.
+* **Idempotent:** rows are keyed by content (`version_id`); a capture that would change nothing is not written; a run that finds nothing writes nothing to the ledger
+  (the SEC lists are compared; the 8-K-type churn of the filing list is not a ledger change). Each run has its own, strictly later, snapshot id; captures of an interrupted run
+  get their snapshot row at the next run (found by random fault schedules: reusing an id let one company be captured twice in one snapshot).
+* **Per-company freshness and failures** (`company_state.json`, `status_events.csv`, `runs.csv`, `company_status.csv`) live in a separate state folder (the future status branch),
+  so a no-change or failed poll never touches the ledger. States: FRESH, PENDING_FACTS, FACTS_MISSING, FAILED, STALE (computed), QUARANTINED (computed).
+* **The gate and LATEST_VERIFIED.** The pointer advances only when the run was clean, the ledger verifies deeply, every company is FRESH or covered by a **documented, unexpired
+  quarantine policy** (`data/universe/quarantine_policy.json`: reason codes, rationale, review-by date; an entry without a rationale is refused), and no required data is pending,
+  missing or unreliable without such a policy. Otherwise the pointer stays on the last good state and the failure is recorded in the state files only. A poll that changed nothing
+  does not move the pointer (no churn). Amendments whose facts never appear are FACTS_MISSING_AMENDMENT (policy QP-3; measured 1 of 77 XBRL amendments since 2012);
+  an original filing's missing facts are never covered by it.
+* **Publication order:** evidence (copied to the target and re-read there) -> ledger tree and state as a checkpoint (a recovery point that may be partial) -> the verified
+  pointer. A crash anywhere leaves at worst harmless orphan evidence; the pointer never points at an unpublished checkpoint.
+* **Runner loss:** restore ledger and state from the last published checkpoint (the local copy is moved aside, never deleted), pull the evidence the ledger refers to, continue.
+* **Fenced lease:** every lease change creates the next VERSION exclusively. Every publication re-reads the CURRENT lease under the target's lock and refuses unless the writer's
+  version is the current one, held by that run, and unexpired, so an expired or replaced writer cannot publish after resuming. An expired lease is taken over automatically only
+  after the target verifies clean (latest checkpoint's trees, every evidence file, the verified pointer); otherwise TakeoverRefused and a person must look. Local runs never take over.
+  The target here is a folder (`LocalDirTarget`); the git-branch target (commit with expected parent = the same compare-and-swap) is M2.4 and needs approval.
+
+**Tests:** fake-SEC scenarios (new filing, lag, never-arriving facts, amendment, silent correction, removal, 403, 5xx, truncation, budget), a crash at every pipeline point and
+inside ledger transactions, loss of the whole runner, the lease and fencing rules, 17 safety rules mutation-tested, **40 random crash/failure schedules that must converge to the
+state of a fault-free history**, and a **shadow replay on the real evidence** (100 companies, 25 simulated new filings): exactly those 25 captured, 0 false alarms, a ledger
+with the same 86,200 fact versions and 8,504 filings as one seeded directly. A **limited live dry run** (real SEC, scratch folder only): 105 requests, 100 polls OK, outcome NO_CHANGE_OK.
+Independent checks: `data/pipeline_verification/m2_2/independent_pipeline_check.py` (standard library only).
