@@ -12,7 +12,14 @@
         "CURRENT_REVENUE_ELIGIBILITY_UNVERIFIED"
       ],
       "detail": "The SEC company-facts data has no annual revenue after FY2017. The M1 draw accepted the company using FY2017 homebuilding revenue ($3,186,775,000, latest_revenue_period_end 2017-12-31) without flagging its age. Revenue is very probably far above the $100M floor, but the project's data cannot show it.",
-      "owner_decision": "kept in the engineering universe (2026-11-29); consolidated annual revenue to be investigated in M2.3; configurable freshness requirements to be specified before M5 (ARCHITECTURE U24)"
+      "owner_decision": "kept in the engineering universe (2026-11-29); consolidated annual revenue to be investigated in M2.3; configurable freshness requirements to be specified before M5 (ARCHITECTURE U24)",
+      "resolution": {
+        "date": "2026-11-30",
+        "method": "FY2025 10-K income statement (accession 0000833079-26-000010) read through FilingSummary.xml and its R page",
+        "result": "no consolidated revenue line is presented; Homebuilding total closing revenue $5,824,435K (= Home closings $5,763,597K + Land $60,838K) plus Financial Service $33,202K = $5,857,637,000",
+        "label": "DERIVED_FROM_STATEMENT (not verified consolidated revenue)",
+        "note": "the original M1 acceptance on FY2017 homebuilding revenue is unchanged and stays recorded as drawn"
+      }
     }
   ]
 }

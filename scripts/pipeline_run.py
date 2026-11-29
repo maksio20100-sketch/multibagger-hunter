@@ -4,6 +4,8 @@
               is a copy, the publish target is a scratch folder. Nothing in the repository (ledger, evidence, state) is touched.
     run       a normal run with explicit folders (use a lease-holding scheduled workflow for production; local runs are for testing)
 
+The gate also applies the M2.3 freshness policy (config/freshness_policy.json) using the statement checks file given by --statement-checks.
+
 Needs SEC_USER_AGENT (environment or .streamlit/secrets.toml), exactly like the other scripts. One 403 stops the run.
 """
 
@@ -20,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import active_universe  # noqa: E402
+import annual_dataset as AD  # noqa: E402
 import pipeline_engine as PE  # noqa: E402
 import pipeline_state as PS  # noqa: E402
 import provenance  # noqa: E402
@@ -27,6 +30,7 @@ import publish_target as PT  # noqa: E402
 import sec_client  # noqa: E402
 
 POLICY = ROOT / "data" / "universe" / "quarantine_policy.json"
+FRESHNESS = ROOT / "config" / "freshness_policy.json"
 
 
 def build_context(args, ledger_dir, state_dir, evidence_dir, target_dir) -> PE.RunContext:
@@ -35,7 +39,8 @@ def build_context(args, ledger_dir, state_dir, evidence_dir, target_dir) -> PE.R
                          config=PS.PipelineConfig(request_budget=args.budget), fetch=sec_client.fetch_bytes, now=lambda: datetime.now(timezone.utc),
                          run_id=f"run-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}", target=PT.LocalDirTarget(target_dir),
                          policy=PS.QuarantinePolicy.load(POLICY) if POLICY.exists() else PS.QuarantinePolicy.none(),
-                         prov=provenance.git_provenance(ROOT), log=print)
+                         prov=provenance.git_provenance(ROOT), log=print,
+                         quality_check=AD.make_quality_check(FRESHNESS, args.statement_checks or Path(state_dir) / "statement_checks.csv"))
 
 
 def report(result: PE.RunResult, ctx: PE.RunContext) -> None:
@@ -56,10 +61,12 @@ def main() -> None:
     d.add_argument("--data-ref", default="data/m2-ledger-engineering-v1", help="git ref holding the ledger to copy")
     d.add_argument("--workdir", type=Path, default=None)
     d.add_argument("--budget", type=int, default=400)
+    d.add_argument("--statement-checks", type=Path, default=None, help="statement_checks.csv (M2.3); without it, companies whose revenue needs a statement check block the gate")
     r = sub.add_parser("run")
     for name in ("ledger-dir", "state-dir", "evidence-dir", "target-dir"):
         r.add_argument(f"--{name}", type=Path, required=True)
     r.add_argument("--budget", type=int, default=400)
+    r.add_argument("--statement-checks", type=Path, default=None)
     args = parser.parse_args()
 
     if args.command == "dry-run":

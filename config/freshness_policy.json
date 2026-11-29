@@ -1,0 +1,9 @@
+{
+  "policy_id": "FP-1",
+  "note": "Configurable financial-data freshness requirements (owner requirement, ARCHITECTURE U24). Engineering defaults; revisit before M5.",
+  "required_metrics": ["revenue"],
+  "max_age_days": 548,
+  "lag_grace_days": 14,
+  "accepted_revenue_sources": ["LEDGER_FACT", "STATEMENT_ROW", "STATEMENT_DERIVED"],
+  "rationale": "A company's latest annual revenue must be for a year that ended within 18 months of the as-of date, and a 10-K accepted more than 14 days ago must already be reflected. Revenue read from the filing's own income statement (a single line, or segment lines added and labelled DERIVED) is accepted; nothing is accepted when the sources disagree."
+}

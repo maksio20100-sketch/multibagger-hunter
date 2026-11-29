@@ -71,9 +71,13 @@ class World:
         return {"cik": str(cik), "filings": {"recent": cols, "files": []}}
 
     def _facts(self, cik: int) -> Dict[str, Any]:
-        entries = [{"start": f["start"], "end": f["end"], "val": f["val"], "accn": f["accn"], "form": f["form"], "filed": f["filed"], "fy": 2026, "fp": "FY"}
-                   for f in self.co[cik]["facts"] if f["visible_from"] <= self.clock and f["concept"] == "Revenues"]
-        return {"cik": cik, "facts": {"us-gaap": {"Revenues": {"units": {"USD": entries}}} if entries else {}, "dei": {}}}
+        by_concept: Dict[str, List[Dict[str, Any]]] = {}
+        for f in self.co[cik]["facts"]:
+            if f["visible_from"] <= self.clock:
+                by_concept.setdefault(f["concept"], []).append(
+                    {"start": f["start"], "end": f["end"], "val": f["val"], "accn": f["accn"], "form": f["form"], "filed": f["filed"], "fy": 2026, "fp": "FY"})
+        us_gaap = {c: {"units": {"USD": entries}} for c, entries in sorted(by_concept.items())}
+        return {"cik": cik, "facts": {"us-gaap": us_gaap, "dei": {}}}
 
     def fetch(self, url: str):
         self.calls.append(url)

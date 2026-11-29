@@ -1,6 +1,6 @@
 # M2: the automated financial-data pipeline
 
-Status: **M2.1 approved (2026-11-29). M2.2 (incremental pipeline) is implemented and committed locally; M2.3 (annual dataset, consolidated revenue, freshness) is in progress. Nothing is pushed, deployed or published remotely, and no production automation is enabled.**
+Status: **M2.1 approved (2026-11-29). M2.2 (incremental pipeline) is implemented and committed locally; M2.3 (annual dataset, consolidated revenue, freshness, income-statement verification) is implemented and committed locally. Nothing is pushed, deployed or published remotely, and no production automation is enabled.**
 Approved architecture, decisions and safeguards: see the M2 proposal and checkpoints in the project history; this file records what exists.
 
 ## M2.1 in one paragraph
@@ -101,3 +101,102 @@ inside ledger transactions, loss of the whole runner, the lease and fencing rule
 state of a fault-free history**, and a **shadow replay on the real evidence** (100 companies, 25 simulated new filings): exactly those 25 captured, 0 false alarms, a ledger
 with the same 86,200 fact versions and 8,504 filings as one seeded directly. A **limited live dry run** (real SEC, scratch folder only): 105 requests, 100 polls OK, outcome NO_CHANGE_OK.
 Independent checks: `data/pipeline_verification/m2_2/independent_pipeline_check.py` (standard library only).
+
+
+## M2.3: the annual dataset (`statement_check.py`, `annual_extract.py`, `annual_dataset.py`, `scripts/annual.py`, `config/freshness_policy.json`)
+
+**What it answers.** (1) "What did the SEC data show for company X's fiscal years if I only look at what could be known at moment T?"
+(2) "Which number is the company's *consolidated* annual revenue, and how far can it be trusted?" (3) "Is every company's required data fresh enough
+to advance `LATEST_VERIFIED`?"
+
+**Point-in-time `as_of` (two bases, both explicit).**
+
+| basis | a fact version is visible when |
+|---|---|
+| `acceptance` (default) | the filing that carried it was **accepted** (acceptance time, never the filing date), it is active in the ledger's observed state, and, if it was first seen after the seed, we had observed it. A correction found in 2027 never leaks into 2026. |
+| `observed` | we **observed** it (first-seen snapshot). Before the seed snapshot nothing is visible. |
+
+A fact whose filing has no acceptance time is *excluded and counted*, never guessed. Facts first seen at the seed snapshot are labelled
+`RECONSTRUCTED` (placed in time from one later observation); only versions first seen by a later real run are `OBSERVED`. The dataset never calls
+reconstructed history verified point-in-time data.
+
+**Annual periods are found by dates**, not by the SEC's fiscal-year labels: a 10-K fact spanning 350-380 days (this admits 52/53-week years and
+excludes quarters, half-years and multi-year totals; a figure inside a 10-Q is never annual). Where later filings change a year's number, the latest visible
+version is used and the row carries `restated = yes`.
+
+**Consolidated revenue (rules, applied per fiscal year; the reason code is a column).**
+
+| code | meaning |
+|---|---|
+| `SINGLE_CONCEPT` / `CONCEPTS_AGREE` | one total concept, or several with the same number |
+| `TOTAL_REVENUES_CONCEPT` | concepts disagree and `Revenues` is the largest: it is the total, the rest are parts (flag `MULTI_CONCEPT_DISAGREE`) |
+| `COMPONENT_ONLY` | only goods-only / services-only / home-building-only concepts: **no consolidated revenue, value empty** |
+| `AMBIGUOUS` | concepts disagree and no rule resolves it, or a component exceeds the total: value empty |
+| `NOT_REPORTED` | no revenue concept for that year |
+| `VERIFIED_FROM_STATEMENT` | the ledger value equals the revenue line of the filing's own income statement (within the statement's rounding) |
+| `RESOLVED_BY_STATEMENT` | the ledger gave no usable value; the statement's single consolidated line is used |
+| `DERIVED_FROM_STATEMENT` | the statement shows revenue only by segment; top-level segments are added (a segment equal to the sum of others is a parent and is not counted twice). Flagged `DERIVED`, source `STATEMENT_DERIVED`; **never called verified consolidated revenue** |
+| `STATEMENT_CONFLICT` | ledger and statement disagree: value empty |
+
+Other metrics (operating income, operating cash flow, capex, diluted shares) are *as reported, first matching concept*, without consolidation or
+split adjustment.
+
+**Income-statement verification (`statement_check.py`).** Every XBRL filing ships rendered statements. For the few companies the ledger cannot settle,
+`FilingSummary.xml` is read, the income statement is found (a plain "Statements of Operations/Income/Earnings" first; a combined
+"... Comprehensive (Loss) Income" statement only if there is no plain one; parentheticals, balance sheets etc. excluded), its table is parsed (scale from the
+header, annual columns by their dates), and the revenue line is read. At most **two requests** per company, only for companies whose revenue is
+unsettled, never for a page that could not be identified; both documents are kept as evidence with their SHA-256 and recorded in a request manifest.
+Statement results are labelled by their own source, never merged silently into ledger facts.
+
+**Freshness policy (`config/freshness_policy.json`, FP-1, configurable).** Required metric: `revenue`. Latest annual revenue must be for a year that ended
+within **548 days** of the as-of date (`STALE_REVENUE`); a 10-K accepted more than **14 days** ago must already be reflected (`REVENUE_LAGGING`); a
+company with no usable revenue is `REVENUE_MISSING`; an unresolved ambiguity is `REVENUE_AMBIGUOUS`; a rule-picked total with no statement
+confirmation is `REVENUE_UNVERIFIED`. These are engineering defaults chosen by the implementation within the approved architecture; revisit before M5.
+
+**The gate.** `annual_dataset.make_quality_check` is the pipeline's `quality_check` hook: each issue blocks `LATEST_VERIFIED` unless an **unexpired,
+documented quarantine policy** names that exact reason code (and company). A quarantine entry marked `"status": "superseded"` accepts nothing and stays
+only as documentation (QP-1, Meritage, is superseded by the statement verification below). `scripts/pipeline_run.py` applies the hook, reading
+`statement_checks.csv`.
+
+**The dataset and its manifest.** `scripts/annual.py build` writes `annual.csv`, `quality.csv`, `issues.csv` and `MANIFEST.json` (inputs: ledger tree
+SHA-256, scope id and SHA, freshness policy id and SHA, statement-check SHA, seed snapshot; outputs: SHA-256 of each file; code commit and dirty flag;
+environment fingerprint; row, issue and origin counts; limitations). The build is deterministic: the same inputs give byte-identical files.
+
+**Measured on the real ledger (as of 2026-11-29 23:50:00 UTC, acceptance basis; see "The as-of moment" below).** 100 companies, 1,413 annual rows. Without statement checks, 7 companies were flagged
+(Meritage, Benchmark Electronics, Harley-Davidson, Sarepta, Arcutis, Antero Resources, Xylem; 10 issues). Their newest 10-K income statements were read (14 requests); with them,
+no company has an issue. Meritage's statement shows no consolidated revenue line, only Homebuilding $5,824,435K and Financial Service $33,202K (Homebuilding
+itself equals Home closings plus Land): FY2025 revenue is recorded as **$5,857,637,000, derived from the statement, flagged as derived**. The Meritage
+flag in `known_flags.json` now carries this resolution; the original M1 acceptance (an FY2017 homebuilding-only figure) is not edited. Benchmark
+Electronics (BHE) had the same defect that was not noticed in M1: its latest annual revenue in the SEC facts is for FY2016 (STALE_REVENUE); the statement
+gives FY2025 sales of $2,659,108,000.
+
+**The as-of moment, explained.** The dataset is built as of **2026-11-29T23:50:00Z**: after everything it uses and before the moment it was built. The newest
+ledger information is the seed observation (snapshot `20261129T225528Z`; its downloads were retrieved 2026-11-28 22:05Z to 2026-11-29 22:45Z) and the newest
+statement document was retrieved at 2026-11-29T23:43:31Z; the build ran afterwards (its time is `built_utc` in the manifest). Nothing in the ledger, the statement checks or the evidence is dated
+after the as-of moment, and `scripts/annual.py` **refuses an as-of moment later than the clock** (`assert_not_future`). Early exploratory builds used a round
+2026-11-30T12:00Z; no future information existed to be included (nothing is dated after 2026-11-29T23:43:31Z), but that value was replaced and the guard added.
+The tests use simulated clocks in December 2026 inside a fake SEC; they never touch real data.
+
+**Derived revenue is traceable.** `statement_checks.csv` has a `lines` column: every revenue line the parser considered, its member, concept, value in the statement's
+units, and its treatment: `ADDED`, or `NOT_ADDED: part of <parent>` (a member equal to the sum of two or more smaller members in every annual column is a parent;
+its parts are listed and never added again, including parent-of-parent chains). The independent checker re-adds the `ADDED` lines, re-checks that each parent
+equals its listed parts, and finds every line on the stored page. For Meritage: Homebuilding 5,824,435 (added; Home closings 5,763,597 + Land 60,838 not added) +
+Financial Service 33,202 (added) = 5,857,637 (thousands).
+
+**Independent check.** `data/pipeline_verification/m2_3/independent_annual_check.py` (standard library only, imports no project code) recomputes revenue from
+each company's raw company-facts document, re-reads each stored statement page with a different method, and checks manifest hashes, labels and freshness.
+
+**Limitations.** Statement verification covers the newest 10-K of flagged companies only (older years are as the ledger shows them, with their reason codes);
+statements are read as rendered (a layout the parser does not recognise gives a status, never a number); the freshness limits are engineering defaults; the
+dataset is for the Nov-2026 engineering universe (not survivorship-bias-free, not for backtesting); statement checks are run by `scripts/annual.py`, not yet by the daily pipeline
+(a new flagged 10-K blocks the gate until the check is run); shares are as reported.
+
+## Tracked for M2.4 (not done; each needs the M2.4 scope or an approval)
+
+1. **Statement-verification automation.** `scripts/annual.py check-statements` is run by hand. The daily pipeline does not run it, so a new 10-K for a company whose revenue the
+   ledger cannot settle blocks `LATEST_VERIFIED` (`REVENUE_UNVERIFIED` / `REVENUE_LAGGING` / `REVENUE_MISSING`) until someone runs it. M2.4 should call it inside the pipeline
+   run (only for newly flagged filings, at most two requests each, inside the run's request budget, evidence published before the pointer moves), and add the check rows to the checkpoint.
+2. The git-based publish target (the local-folder target copies whole trees per checkpoint), and the scheduled, lease-holding workflow (needs the owner's approval to enable).
+3. Python 3.12 is unproven until CI can run; the M0 weekly spike workflow results are unverified.
+4. Statement checks cover the newest 10-K of flagged companies only; older flagged years keep their ledger reason codes.
+5. Freshness defaults (FP-1) are engineering values to be reviewed before M5.

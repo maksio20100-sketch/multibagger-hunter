@@ -1,6 +1,6 @@
 {
   "policy_version": 1,
-  "note": "A quarantine is the ONLY way a company in a non-FRESH state, or with unreliable data, can coexist with an advancing LATEST_VERIFIED. Each entry must state its reason codes, rationale and a review-by date; an expired entry accepts nothing.",
+  "note": "A quarantine is the ONLY way a company in a non-FRESH state, or with unreliable data, can coexist with an advancing LATEST_VERIFIED. Each entry must state its reason codes, rationale and a review-by date; an expired entry accepts nothing. An entry with status 'superseded' is documentation only and accepts nothing.",
   "policies": [
     {
       "policy_id": "QP-1",
@@ -11,7 +11,9 @@
       "cik": 833079,
       "rationale": "Meritage Homes: no annual revenue after FY2017 in the SEC company-facts data (no non-dimensional total). Kept in the universe by the owner (2026-11-29) and flagged; its current revenue is verified against the filing's income statement in M2.3. This entry covers the period until that verification passes.",
       "owner_decision": "2026-11-29",
-      "review_by": "2027-03-31"
+      "review_by": "2027-03-31",
+      "status": "superseded",
+      "superseded_note": "2026-11-30: M2.3 read the FY2025 income statement; revenue is recorded as DERIVED_FROM_STATEMENT and the freshness checks pass without a quarantine. Kept as documentation; a superseded entry accepts nothing."
     },
     {
       "policy_id": "QP-3",

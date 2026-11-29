@@ -136,6 +136,8 @@ class QuarantinePolicy:
     def match(self, cik: int, reason_code: str, today: date) -> Optional[str]:
         """The id of an UNEXPIRED policy that explicitly accepts this reason for this company, else None."""
         for entry in self.policies:
+            if entry.get("status") == "superseded":  # kept as documentation, accepts nothing
+                continue
             if reason_code in entry["reason_codes"] and entry.get("cik") in (None, cik) and date.fromisoformat(entry["review_by"]) >= today:
                 return entry["policy_id"]
         return None
