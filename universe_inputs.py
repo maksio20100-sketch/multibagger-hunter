@@ -14,22 +14,16 @@ KEY IDEAS
   from FROZEN INPUTS even if the live SEC data has changed since.
 """
 
-import csv
-import json
-import os
-from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Callable, List, Optional
 
-import ledger
-import sec_client
+import ledger  # noqa: F401  (universe_build reaches the evidence store through this module)
+import sec_fetch
+from sec_fetch import (BLOCKED, FAILED, MISSING, NOT_FOUND, OK, CollectionBlocked, FetchFn, Fetched,  # noqa: F401  (re-exported)
+                       valid_html, valid_json)
 
-FetchFn = Callable[[str], Tuple[bytes, int, Dict[str, str]]]
-
-MANIFEST_COLUMNS = ["seq", "kind", "key", "url", "outcome", "http_status", "bytes", "sha256", "retrieved_utc", "error",
-                    "config_sha256"]
-OK, NOT_FOUND, FAILED, BLOCKED, MISSING = "OK", "NOT_FOUND", "FAILED", "BLOCKED", "MISSING"
+MANIFEST_COLUMNS = sec_fetch.BASE_COLUMNS + ["config_sha256"]
 
 TICKERS_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 FRAME_URL = "https://data.sec.gov/api/xbrl/frames/dei/EntityPublicFloat/USD/{period}.json"
@@ -37,137 +31,30 @@ FILING_INDEX_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accn_nodash}/
 FILING_DOC_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accn_nodash}/{name}"
 
 
-class CollectionBlocked(Exception):
-    """The SEC refused a request (HTTP 403). Stop; the run can be resumed later."""
+class Manifest(sec_fetch.Manifest):
+    """The M1 manifest (inputs.csv): the shared manifest with the configuration hash as its context column."""
 
-
-# ---------------------------------------------------------------------------------------------------------------
-# Validators: reject truncated or wrong content so it can never become "evidence"
-# ---------------------------------------------------------------------------------------------------------------
-def valid_json(content: bytes) -> bool:
-    try:
-        json.loads(content)
-        return True
-    except ValueError:
-        return False
-
-
-def valid_html(content: bytes) -> bool:
-    tail = content[-4000:].lower()
-    return len(content) > 1000 and (b"</html>" in tail or b"</document>" in tail or b"</xbrl>" in tail)
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# The manifest: an append-only record of every request and its outcome
-# ---------------------------------------------------------------------------------------------------------------
-class Manifest:
     def __init__(self, path: Path):
-        self.path = Path(path)
-        self.rows: List[Dict[str, str]] = []
-        self._latest: Dict[str, Dict[str, str]] = {}
-        self._load()
-
-    def _load(self) -> None:
-        if not self.path.exists():
-            return
-        raw = self.path.read_bytes()
-        if raw and not raw.endswith(b"\n"):  # a crash left a half-written last line: drop only that line
-            raw = raw[: raw.rfind(b"\n") + 1]
-            self.path.write_bytes(raw)
-        with open(self.path, newline="", encoding="utf-8") as handle:
-            for row in csv.DictReader(handle):
-                self.rows.append(row)
-                self._latest[row["url"]] = row
-
-    def latest(self, url: str) -> Optional[Dict[str, str]]:
-        return self._latest.get(url)
-
-    def append(self, row: Dict[str, Any]) -> None:
-        row = {c: str(row.get(c, "")) for c in MANIFEST_COLUMNS}
-        row["seq"] = str(len(self.rows) + 1)
-        new_file = not self.path.exists() or self.path.stat().st_size == 0
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path, "a", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=MANIFEST_COLUMNS, lineterminator="\n")
-            if new_file:
-                writer.writeheader()
-            writer.writerow(row)
-            handle.flush()
-        self.rows.append(row)
-        self._latest[row["url"]] = row
+        super().__init__(path, MANIFEST_COLUMNS, "config_sha256")
 
     def config_hashes(self) -> set:
         """Which configuration(s) the stored inputs were collected under. More than one means the inputs are not usable."""
-        return {r["config_sha256"] for r in self.rows}
-
-    def fingerprint(self) -> str:
-        """Fingerprint of WHAT data was used (url + content hash), ignoring timestamps and failed attempts."""
-        used = sorted({f"{r['url']}|{r['sha256']}|{r['outcome']}" for r in self._latest.values() if r["outcome"] in (OK, NOT_FOUND)})
-        return ledger.sha256_hex("\n".join(used).encode("utf-8"))
-
-    def counts(self) -> Dict[str, int]:
-        out: Dict[str, int] = {}
-        for row in self._latest.values():
-            out[row["outcome"]] = out.get(row["outcome"], 0) + 1
-        return out
+        return self.context_values()
 
 
-@dataclass
-class Fetched:
-    outcome: str
-    content: Optional[bytes] = None
-    error: str = ""
+class Collector(sec_fetch.Collector):
+    """The M1 collector: the shared collector bound to a configuration hash. Behaviour and file format are unchanged."""
 
-
-class Collector:
     def __init__(self, manifest: Manifest, evidence_dir: Path, config_sha: str, fetch: Optional[FetchFn] = None,
                  offline: bool = False, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)):
-        self.manifest, self.evidence_dir, self.config_sha = manifest, Path(evidence_dir), config_sha
-        self.fetch, self.offline, self.now = fetch, offline, now
-        self.requests_made = 0
+        super().__init__(manifest, evidence_dir, config_sha, fetch=fetch, offline=offline, now=now)
 
-    def get(self, kind: str, key: str, url: str, validator: Optional[Callable[[bytes], bool]] = None) -> Fetched:
-        prior = self.manifest.latest(url)
-        if prior and prior["outcome"] == OK:
-            try:
-                return Fetched(OK, ledger.read_blob(self.evidence_dir, prior["sha256"]))
-            except (FileNotFoundError, ValueError) as exc:  # evidence missing or altered: never silently trusted
-                return Fetched(MISSING, None, f"stored evidence unusable: {exc}")
-        if prior and prior["outcome"] == NOT_FOUND:
-            return Fetched(NOT_FOUND)
-        if self.offline or self.fetch is None:
-            return Fetched(MISSING, None, "not in stored evidence and network access is disabled")
-        return self._download(kind, key, url, validator)
+    @property
+    def config_sha(self) -> str:
+        return self.context
 
-    def _record(self, kind: str, key: str, url: str, outcome: str, status: Any = "", size: Any = "", sha: str = "",
-                error: str = "") -> None:
-        self.manifest.append({"kind": kind, "key": key, "url": url, "outcome": outcome, "http_status": status, "bytes": size,
-                              "sha256": sha, "retrieved_utc": self.now().strftime("%Y-%m-%dT%H:%M:%SZ"), "error": error[:200],
-                              "config_sha256": self.config_sha})
 
-    def _download(self, kind: str, key: str, url: str, validator) -> Fetched:
-        self.requests_made += 1
-        try:
-            content, status, _ = self.fetch(url)
-        except sec_client.SecNotFound:
-            self._record(kind, key, url, NOT_FOUND, 404)
-            return Fetched(NOT_FOUND)
-        except sec_client.SecBlocked as exc:
-            self._record(kind, key, url, BLOCKED, 403, error=str(exc))
-            raise CollectionBlocked(str(exc)) from exc
-        except sec_client.SecError as exc:
-            self._record(kind, key, url, FAILED, error=str(exc))
-            return Fetched(FAILED, None, str(exc))
-        if validator and not validator(content):
-            self._record(kind, key, url, FAILED, status, len(content), error="incomplete or invalid content")
-            return Fetched(FAILED, None, "incomplete or invalid content")
-        sha = ledger.store_blob(self.evidence_dir, content)
-        self._record(kind, key, url, OK, status, len(content), sha)
-        return Fetched(OK, content)
-
-    def json(self, kind: str, key: str, url: str) -> Tuple[str, Any]:
-        result = self.get(kind, key, url, valid_json)
-        return result.outcome, (json.loads(result.content) if result.content is not None else None)
+verify_manifest = sec_fetch.verify_manifest
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -186,23 +73,3 @@ def frame_periods(as_of: date, lookback_quarters: int) -> List[str]:
         if quarter == 0:
             year, quarter = year - 1, 4
     return list(reversed(periods))
-
-
-def verify_manifest(manifest: Manifest, evidence_dir: Path, strict: bool = False) -> Dict[str, Any]:
-    """Check every stored download against its recorded fingerprint (use a backup folder as evidence_dir to test a backup)."""
-    verified = missing = corrupted = 0
-    problems: List[str] = []
-    for url, row in sorted(manifest._latest.items()):
-        if row["outcome"] != OK:
-            continue
-        try:
-            ledger.read_blob(evidence_dir, row["sha256"])
-            verified += 1
-        except FileNotFoundError:
-            missing += 1
-        except Exception as exc:
-            corrupted += 1
-            problems.append(f"{row['kind']} {row['key']}: {exc}")
-    if strict and missing:
-        problems.append(f"{missing} evidence files listed in the manifest are missing from {evidence_dir}")
-    return {"verified": verified, "missing": missing, "corrupted": corrupted, "problems": problems[:20], "ok": not problems and not corrupted}

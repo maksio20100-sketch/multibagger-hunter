@@ -33,3 +33,6 @@ reports/
 
 # Raw SEC evidence for the snapshot ledger (large; kept locally, fingerprints are committed)
 evidence/
+
+# Ledger writer lock (exists only while a run is writing)
+**/.writer.lock

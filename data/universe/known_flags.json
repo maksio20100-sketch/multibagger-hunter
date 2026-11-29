@@ -1,0 +1,18 @@
+{
+  "universe": "engineering_v1/r1",
+  "recorded": "2026-11-29",
+  "note": "Flags raised after the universe was drawn. The r1 files are never edited; flags live here.",
+  "flags": [
+    {
+      "cik": 833079,
+      "ticker": "MTH",
+      "name": "Meritage Homes Corp",
+      "flags": [
+        "STALE_REVENUE",
+        "CURRENT_REVENUE_ELIGIBILITY_UNVERIFIED"
+      ],
+      "detail": "The SEC company-facts data has no annual revenue after FY2017. The M1 draw accepted the company using FY2017 homebuilding revenue ($3,186,775,000, latest_revenue_period_end 2017-12-31) without flagging its age. Revenue is very probably far above the $100M floor, but the project's data cannot show it.",
+      "owner_decision": "kept in the engineering universe (2026-11-29); consolidated annual revenue to be investigated in M2.3; configurable freshness requirements to be specified before M5 (ARCHITECTURE U24)"
+    }
+  ]
+}

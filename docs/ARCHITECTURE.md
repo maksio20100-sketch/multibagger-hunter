@@ -320,6 +320,8 @@ docs/                           this file and M0_EXPERIMENTS.md
 | U21 | **Suspected float scaling errors are excluded by rule, not verified** | 9 companies (for example Universal Display, tagged at $6.8 trillion) are excluded as `FLOAT_SCALE_SUSPECT_*` without reading their cover pages. They may be genuine mid-size companies. Optional: read those 9 cover pages for the record (no substitution of values either way). Errors that do NOT look implausible cannot be screened; they are caught by the cover-page check for companies reaching the draw |
 | U22 | **Evidence volume and iCloud confirmation** | Evidence is now 73 MB (3,243 files). Backed up to the two approved locations and verified locally; iCloud upload completion is still not confirmed from the Mac (tracked separately) |
 | U23 | **Universe v2** | Approved: consider a new version after the 2027 reporting season (floats dated June 2026), never overwriting v1 |
+| U24 | **Financial-data freshness requirements (record before M5)** | The M1 draw accepted a company on an FY2017 revenue figure without flagging its age (Meritage Homes). The rule engine needs CONFIGURABLE freshness requirements (maximum age of the latest annual revenue and of the filing behind each metric), applied explicitly with their own reason codes and never implicitly. Decided by the owner 2026-11-29 as a requirement to meet before M5 |
+| U25 | **Meritage Homes: stale and unverified revenue** | Kept in the engineering universe and flagged in `data/universe/known_flags.json`: the SEC company-facts data has no annual revenue after FY2017 (no non-dimensional total). Its consolidated annual revenue is investigated in M2.3 (income-statement verification) |
 
 ---
 

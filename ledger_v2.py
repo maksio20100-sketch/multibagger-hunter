@@ -373,13 +373,17 @@ def run_snapshot(tickers: List[str], fetch: FetchFn, ledger_dir: Path, evidence_
 # ---------------------------------------------------------------------------
 # Integrity check
 # ---------------------------------------------------------------------------
-def verify_ledger(ledger_dir: Path, evidence_dir: Path, deep: bool = False) -> Dict[str, Any]:
+def verify_ledger(ledger_dir: Path, evidence_dir: Path, deep: bool = False,
+                  extractors: Optional[Tuple[Callable[..., Any], Callable[..., Any]]] = None) -> Dict[str, Any]:
     """Check the ledger is internally consistent; optionally cross-check it against the stored SEC evidence.
 
     Shallow checks: file format; version ids still match their content (catches edited rows); events and
     captures point at things that exist; counts in each capture equal what replaying the ledger gives.
     Deep check (needs the local evidence): for every capture, re-read the SEC files that were stored then and
     confirm the ledger's rebuilt state for that snapshot is EXACTLY what the SEC sent.
+
+    `extractors` = (fact extractor, filing extractor) when the ledger was written under a different scope than M0's
+    (the M2 ledger passes `ledger_scope`'s); the default is the M0 scope, so every M0 call behaves exactly as before.
     """
     problems: List[str] = []
     counts: Counter = Counter()
@@ -467,14 +471,15 @@ def verify_ledger(ledger_dir: Path, evidence_dir: Path, deep: bool = False) -> D
                                     f"{capture[f'{spec.name}_observed']} observed, ledger replay gives {active}")
 
     if deep:
-        deep_counts, deep_problems = deep_check(ledger_dir, evidence_dir, captures)
+        deep_counts, deep_problems = deep_check(ledger_dir, evidence_dir, captures, extractors)
         counts.update(deep_counts)
         problems.extend(deep_problems)
 
     return {"counts": dict(counts), "problems": problems[:50], "ok": not problems}
 
 
-def deep_check(ledger_dir: Path, evidence_dir: Path, captures: List[Dict[str, str]]) -> Tuple[Counter, List[str]]:
+def deep_check(ledger_dir: Path, evidence_dir: Path, captures: List[Dict[str, str]],
+               extractors: Optional[Tuple[Callable[..., Any], Callable[..., Any]]] = None) -> Tuple[Counter, List[str]]:
     """For each capture whose evidence is stored locally, rebuild the ledger's state for that snapshot and
     compare it, version by version, with what the stored SEC files contain."""
     counts: Counter = Counter()
@@ -490,7 +495,8 @@ def deep_check(ledger_dir: Path, evidence_dir: Path, captures: List[Dict[str, st
         except Exception as exc:
             problems.append(f"deep check {capture['ticker']} {capture['snapshot_id']}: evidence unreadable ({exc})")
             continue
-        for spec, rows in ((FACTS, v0.extract_fact_rows(facts_json)), (FILINGS, v0.extract_submission_rows(main, pages))):
+        extract_facts, extract_filings = extractors or (v0.extract_fact_rows, v0.extract_submission_rows)
+        for spec, rows in ((FACTS, extract_facts(facts_json)), (FILINGS, extract_filings(main, pages))):
             expected = {key_of(spec, r) for r in rows}
             rebuilt = keys_active_at(ledger_dir, spec, capture["cik"], capture["snapshot_id"])
             if expected == rebuilt:
