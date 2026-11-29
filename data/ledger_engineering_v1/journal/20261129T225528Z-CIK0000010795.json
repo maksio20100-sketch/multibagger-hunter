@@ -1,0 +1,53 @@
+{
+ "evidence_sha256": [
+  "25cfc103a4b71057ec66dfbb230b2e2609d90ac8981247612d3806fc93d0b8c2",
+  "67393dd158b0b9cfc5f434c24fc895651a51cd493dfb872e3f4ef498cc25cef0",
+  "c4c77d0861376dc065b80062a4abed7cf0bedfafd909c76aee8e960703c10d43",
+  "c62bdb911da99acde1ad9ffb5da2f98a9984dbf19ff70d6cd1e9ccf78ef5bebe"
+ ],
+ "ops": [
+  {
+   "appended_sha256": "b1292853cfccb2b2429b4898dbb5149b82e22f6765556fa8a1b6e63a57a03fc8",
+   "appended_size": 184765,
+   "path": "facts/CIK0000010795.csv",
+   "post_sha256": "b1292853cfccb2b2429b4898dbb5149b82e22f6765556fa8a1b6e63a57a03fc8",
+   "post_size": 184765,
+   "pre_exists": false,
+   "pre_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "pre_size": 0
+  },
+  {
+   "appended_sha256": "58486bdfb1ec9fef56fbb041bd7d9a6786ae7e46ab508fa8428b798815eda2d6",
+   "appended_size": 19997,
+   "path": "filings/CIK0000010795.csv",
+   "post_sha256": "58486bdfb1ec9fef56fbb041bd7d9a6786ae7e46ab508fa8428b798815eda2d6",
+   "post_size": 19997,
+   "pre_exists": false,
+   "pre_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "pre_size": 0
+  },
+  {
+   "appended_sha256": "272a646231b84e97d2624d599cfbdb3ef98e3e90c5b3fc379ce012cffe2a3036",
+   "appended_size": 899,
+   "path": "sources.csv",
+   "post_sha256": "99221635b11010fed77b98df0830dcceec4ece6b3fd3d6843ec9ae76c118cb84",
+   "post_size": 2560,
+   "pre_exists": true,
+   "pre_sha256": "91c7f6d170cfae89107daab08f45c528402c2f458cb909423455843ca3ffca72",
+   "pre_size": 1661
+  },
+  {
+   "appended_sha256": "1af00116cf43b493e2b40ab815eca52ec022d4717a2856b89f73ce271ae6efce",
+   "appended_size": 326,
+   "path": "captures.csv",
+   "post_sha256": "408108a28e72c83df0d45bcd4a4fb4f65c08d1fefbd6937d0a0ac2035b019048",
+   "post_size": 1199,
+   "pre_exists": true,
+   "pre_sha256": "e48f01b774e8fedb2a5864f71afb37cc44377ab8d55d9034bb049c0a33b78430",
+   "pre_size": 873
+  }
+ ],
+ "prepared_seq": 3,
+ "prepared_utc": "2026-11-29T22:55:28Z",
+ "txn_id": "20261129T225528Z-CIK0000010795"
+}

@@ -1,0 +1,52 @@
+{
+ "evidence_sha256": [
+  "0bde72d7a885d87afdee81484f9c603787d5fd53f0b52eecad27005a6809fa2a",
+  "b938b1439b8f28083d2cbfe9488365cefac423848842c5d921a711188039a75e",
+  "f7077bc3e3d9e8b8822e546a54f5c3b5182b62bc4c70612608022db0828c2c6e"
+ ],
+ "ops": [
+  {
+   "appended_sha256": "460007be765ae1a10e37a1090d9fea2f32607d02461ed477097432827512e9bf",
+   "appended_size": 144243,
+   "path": "facts/CIK0001575515.csv",
+   "post_sha256": "460007be765ae1a10e37a1090d9fea2f32607d02461ed477097432827512e9bf",
+   "post_size": 144243,
+   "pre_exists": false,
+   "pre_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "pre_size": 0
+  },
+  {
+   "appended_sha256": "6731212e049736cbea017ce34578d9ccca1f53abcf65d3a3abf34ea658fbf45e",
+   "appended_size": 7522,
+   "path": "filings/CIK0001575515.csv",
+   "post_sha256": "6731212e049736cbea017ce34578d9ccca1f53abcf65d3a3abf34ea658fbf45e",
+   "post_size": 7522,
+   "pre_exists": false,
+   "pre_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "pre_size": 0
+  },
+  {
+   "appended_sha256": "c2e4f2e8289ae0c3d0ff44b990db4b9b64315f7fa33f2265c3ed2e9c47bb3888",
+   "appended_size": 651,
+   "path": "sources.csv",
+   "post_sha256": "83170104ef7a8d9c1d13e379cb5790bec73df220c4b2638973d84725a86d09b6",
+   "post_size": 44237,
+   "pre_exists": true,
+   "pre_sha256": "724b85b06b626ff96c3068c982978c7164427b3af9d0454fbf52324d784fc830",
+   "pre_size": 43586
+  },
+  {
+   "appended_sha256": "d2d9f63732b0a28a98d96f6dca802153fb07936f484df461430fc0e614ce8c0d",
+   "appended_size": 257,
+   "path": "captures.csv",
+   "post_sha256": "fda98c3c460fb95e571cf02eccdea5241028977432d0fdf43c2fa48d1e33136f",
+   "post_size": 17915,
+   "pre_exists": true,
+   "pre_sha256": "61710614c670c286a83299c7980e4073d1cb1862645833c4b5ce126a2779f3d1",
+   "pre_size": 17658
+  }
+ ],
+ "prepared_seq": 68,
+ "prepared_utc": "2026-11-29T22:55:32Z",
+ "txn_id": "20261129T225528Z-CIK0001575515"
+}
