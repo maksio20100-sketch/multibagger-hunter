@@ -1,0 +1,20 @@
+{
+ "as_of": "2026-11-29T23:50:00+00:00",
+ "companies": 100,
+ "rows": 1413,
+ "statement_checks": 7,
+ "notes": [
+  "revenue rows recomputed from raw company facts: 1411; statement-only rows (raw facts give no usable revenue, confirmed): 2 [('0000833079', '2025-12-31'), ('0000863436', '2025-12-31')]",
+  "statement 0000863436: internal arithmetic revenue - cost = gross profit holds",
+  "statement 0000863436 STATEMENT_ROW re-read independently",
+  "statement 0000873303 STATEMENT_ROW re-read independently",
+  "statement 0001787306 STATEMENT_ROW re-read independently",
+  "derived 0000833079: 2 lines added, 2 parts not added, arithmetic re-checked",
+  "statement 0000833079 DERIVED_SEGMENT_SUM re-read independently",
+  "statement 0000793952 STATEMENT_ROW re-read independently",
+  "statement 0001433270 STATEMENT_ROW re-read independently",
+  "statement 0001524472: internal arithmetic revenue - cost = gross profit holds",
+  "statement 0001524472 STATEMENT_ROW re-read independently"
+ ],
+ "problems": []
+}
