@@ -77,7 +77,7 @@ Raw evidence and credentials are never on `main` (`evidence/` and `.streamlit/se
 3. **Add the repository secret** `SEC_USER_AGENT` (Settings → Secrets and variables → Actions → New repository secret), in the form `MultibaggerHunter your-email@example.com` (the same value the M0 spike uses).
 4. **Settings → Actions → General → Workflow permissions**: choose "Read repository contents and packages permissions". The jobs ask for what they need.
 5. **Protect the two branches** (Settings → Rules → New branch ruleset, target `data/m2-ledger-engineering-v1` and `status/m2-pipeline`): block force pushes and deletions; do NOT require pull requests (the pipeline pushes directly). 
-6. **Bootstrap, once, from your Mac** (publishes the seed and all 3,632+ evidence files, about 130 MB, to the data branch; no SEC requests). It uses your existing GitHub login (git credential helper); if git asks for credentials,
+6. **Bootstrap, once, from your Mac** (publishes the seed ledger and the 284 evidence files it refers to, about 24 MB, to the data branch; no SEC requests. The other ~3,350 files in your local `evidence/` are M1 universe-draw evidence: they are not needed by the ledger, stay local, and stay in your two backups). It uses your existing GitHub login (git credential helper); if git asks for credentials,
    run it as shown with a token from the GitHub CLI instead:
    ```bash
    PIPELINE_GIT_TOKEN=$(gh auth token) .venv/bin/python scripts/pipeline_cloud.py bootstrap --remote https://github.com/<owner>/<repo>.git \
@@ -101,6 +101,23 @@ Raw evidence and credentials are never on `main` (`evidence/` and `.streamlit/se
 | Run unhealthy (red) but "gate" lists a company | that company needs attention (stale revenue, failed poll, unverifiable statement) | read the job summary; a documented quarantine entry (with rationale and review date) is the only way to accept it |
 | Watchdog red | no successful run in 30 hours | open the last pipeline run |
 | `LEASE_LOST` | another writer (or a person's commit) moved the branch | nothing was lost; the next run continues; look at who committed |
+
+## Rehearsal results (2026-11-30; a local bare repository stood in for GitHub; the real SEC and the real evidence were used)
+
+Source: clean `main` at `73bbba7` (the workflow's `--expect-commit` check passed). Each run started from empty folders, as a GitHub runner does.
+
+| Step | Result |
+|---|---|
+| bootstrap | 284 evidence files published and re-read from the branch (all fingerprints correct), seed checkpoint 1, no SEC requests, about 12 s |
+| dry-run | restored from the checkpoint, polled 100 companies (105 requests, 63 s), freshness + statement gates on, 0 new statements needed, **gate passed; the remote did not change at all** (no commit, no new branch, no heartbeat) |
+| publish | same polling, gate passed, evidence + checkpoint + verified record + `data/annual_engineering_v1` (1,413 rows, no issues) published; heartbeat written on the new status branch |
+| second publish | NO_CHANGE; ledger records only the monthly-reconciliation reads, so the verified pointer moved again (it moves whenever the ledger tree changes: during the first ~20 days every run reads 5 companies for reconciliation) |
+| watchdog | OK (0.0 hours since the last success) |
+| independent checks on what the BRANCH holds | annual checker: 1,411 rows recomputed from raw facts, the 2 statement-only rows confirmed, no problems; pipeline checker: leases consecutive, every record written by its lease holder, latest and verified trees and all evidence intact, no problems |
+
+**A bug the rehearsal found (fixed, with a regression test verified to fail without the fix).** The data branch inherited `main`'s `.gitignore`, which ignores `evidence/`. `git add -A`
+silently skipped every evidence file, while the leftover ignored files in the working folder made the local checks pass. Now commits use `git add -A -f`, sync removes ignored files too, and
+`verify_remote_evidence` reads each file from git's objects as the REMOTE has it. The branch was also made data-only (its inherited source tree removed from the head; it stays in history).
 
 ## Known limitations (tracked)
 
