@@ -108,11 +108,12 @@ class GitClone:
             raise TargetError(f"cannot read branch {self.branch} from the remote: {fetched.stderr.strip()[:200]}")
         self._git("checkout", "-q", "-B", self.branch, f"origin/{self.branch}")
         self._git("reset", "-q", "--hard", f"origin/{self.branch}")
-        self._git("clean", "-fdq")
+        self._git("clean", "-fdxq")  # -x: ALSO remove ignored files, so the working copy is exactly the remote and nothing ignored can make a check pass falsely
 
     def _push(self, message: str, force_new: bool = False) -> bool:
         """Commit everything and push WITHOUT force on top of the head this writer started from. Returns False if there was nothing to commit."""
-        self._git("add", "-A")
+        # -f: a .gitignore inherited on the branch (for example main's `evidence/`) must never decide what gets published; temporary files are still excluded
+        self._git("add", "-A", "-f", "--", ".", ":(exclude)*.tmp", ":(exclude).*.tmp")
         if self._git("diff", "--cached", "--quiet", check=False).returncode == 0 and not force_new:
             return False
         base = self._git("rev-parse", "HEAD", check=False).stdout.strip() if not force_new else ""
@@ -214,16 +215,25 @@ class GitTarget(GitClone, PT.LocalDirTarget):
                 stored += n
         return stored
 
+    def _remote_bytes(self, path: str) -> Optional[bytes]:
+        """The bytes of a file as the fetched REMOTE branch head has it (read from git's object store, never from the working folder)."""
+        result = subprocess.run(["git", "cat-file", "blob", f"refs/remotes/origin/{self.branch}:{path}"], cwd=self.workdir, env=self._env(), capture_output=True)
+        return result.stdout if result.returncode == 0 else None
+
     def verify_remote_evidence(self, shas: Iterable[str]) -> List[str]:
-        """Re-read every named evidence file from the branch as the REMOTE has it (fresh fetch) and check its fingerprint."""
+        """Re-read every named evidence file from the branch as the REMOTE has it (fresh fetch, straight from git's objects) and check its fingerprint."""
         self.sync()
         problems = []
         for sha in sorted(set(shas)):
-            try:
-                if _sha(gzip.decompress(self._blob(sha).read_bytes())) != sha:
-                    problems.append(f"{sha[:12]}: fingerprint mismatch")
-            except FileNotFoundError:
+            data = self._remote_bytes(f"{SUBDIR}/evidence/blobs/{sha}.gz")
+            if data is None:
                 problems.append(f"{sha[:12]}: missing from the branch")
+                continue
+            try:
+                if _sha(gzip.decompress(data)) != sha:
+                    problems.append(f"{sha[:12]}: fingerprint mismatch")
+            except OSError:
+                problems.append(f"{sha[:12]}: not readable")
         return problems
 
     # ---- checkpoints and the verified pointer ------------------------------------------------------------------------------------------------

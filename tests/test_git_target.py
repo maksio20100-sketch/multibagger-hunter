@@ -261,3 +261,35 @@ def test_a_token_reaches_git_only_through_the_environment_never_a_file_url_or_ar
     for path in (tmp_path / "c" / ".git").rglob("*"):
         if path.is_file() and path.stat().st_size < 2_000_000:
             assert b"ghs_SECRETSECRET" not in path.read_bytes()
+
+
+def test_a_gitignore_inherited_on_the_branch_cannot_hide_evidence_from_the_remote(tmp_path):
+    """Regression (found in the end-to-end rehearsal): the data branch inherited main's `.gitignore`, which ignores `evidence/`. `git add -A` then skipped every
+    evidence file, while the leftover ignored files in the working folder made the local checks pass. The remote must be checked as the REMOTE has it."""
+    remote = make_remote(tmp_path)
+    seed = GT.GitTarget(tmp_path / "seed2", remote, "data")
+    (seed.workdir / ".gitignore").write_text("evidence/\n*.gz\n.streamlit/secrets.toml\n")
+    seed._push("branch inherits an ignore file")
+    world = World.__new__(World)
+    World.__init__(world, tmp_path)
+    world.remote = remote
+    a = world.clone()
+    fence = a.acquire("A", T0, TTL)
+    a.put_evidence(fence, T0, world.evidence, world.shas)
+    on_remote = git(remote, "ls-tree", "-r", "--name-only", "data").splitlines()
+    assert sum(1 for t in on_remote if t.startswith("pipeline/evidence/blobs/")) == len(world.shas)
+    assert a.verify_remote_evidence(world.shas) == []
+    ck = a.put_checkpoint(fence, T0, world.ledger, world.state, "A", world.shas)
+    assert any(t.startswith(f"pipeline/trees/{ck['tree_sha256']}/") for t in on_remote + git(remote, "ls-tree", "-r", "--name-only", "data").splitlines())
+    assert not any(t.endswith(".tmp") for t in on_remote)
+
+
+def test_remote_verification_reads_the_remote_not_the_working_folder(w):
+    a = w.clone()
+    fence = a.acquire("A", T0, TTL)
+    a.put_evidence(fence, T0, w.evidence, w.shas[:2])
+    blob = ledger.store_blob(w.evidence, b"never pushed")
+    a._blob(blob).write_bytes(ledger.compress(b"never pushed"))                  # present in the folder, absent from the branch
+    assert a.has_evidence(blob)
+    problems = GT.GitTarget(w.tmp / "other", w.remote, "data").verify_remote_evidence(w.shas[:2] + [blob])
+    assert problems == [f"{blob[:12]}: missing from the branch"]
