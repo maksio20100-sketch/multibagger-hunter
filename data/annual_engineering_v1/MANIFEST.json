@@ -2,9 +2,9 @@
  "as_of_utc": "2026-11-29T23:50:00Z",
  "basis": "acceptance",
  "basis_meaning": "a fact is visible once its filing was ACCEPTED (acceptance time), versions first seen after the seed are never visible before they were observed",
- "built_utc": "2026-11-29T23:58:28Z",
+ "built_utc": "2026-11-30T00:40:01Z",
  "code": {
-  "code_commit": "7cf5d8c",
+  "code_commit": "73bbba7",
   "data_dirty": "true",
   "dirty_basis": "source_files_only",
   "source_dirty": "false",
@@ -13,10 +13,10 @@
  "companies": 100,
  "companies_with_issues": 0,
  "environment": {
-  "packages": 44,
+  "packages": 45,
   "platform": "macOS-27.2.1-arm64-arm-64bit",
   "python": "3.9.6",
-  "sha256": "bf15fc1b2b10da377e9a7d950430dd53280eb59c931129c69c863864c769cf77"
+  "sha256": "33e15273479ce41bbf701c7dac95cab89f20c676142e8182b990542816098bc2"
  },
  "excluded_facts_without_acceptance_time": 499,
  "format": "annual_dataset v1",
@@ -27,7 +27,7 @@
   "scope_id": "m2-scope-1",
   "scope_sha256": "2a180466b7af9128c3f43d62269ed2c99f287604417df8dc2884beb51461d35c",
   "seed_snapshot_id": "20261129T225528Z",
-  "statement_checks_sha256": "7facb8210cf6141fdc8da7a26ac08593953a5023ccd0ca53a55704dfdede6c4e"
+  "statement_checks_sha256": "1b1437e38ee63e37ef007df8bb4c8f48a1c267ba6ed83445ecb8c7d1935ad9f5"
  },
  "issue_counts": {},
  "limitations": [
@@ -40,7 +40,7 @@
  },
  "origin_meaning": "RECONSTRUCTED = placed in time from one later observation by acceptance time (NOT verified point-in-time data); OBSERVED = first seen by a later real observation",
  "outputs": {
-  "annual.csv": "1991602d1c7bc193dfcfd208776c56d389df3cf98bab7127a86a5e27749541ab",
+  "annual.csv": "89d354ffa95c29bdfbbc73f8a5373a5dcebc7aa5864e56a5b0c352bb3c7f486b",
   "issues.csv": "ac0cad483a330e4803d5455c672ed4ab5aee290186def609a28dcc4a8d9c0fa2",
   "quality.csv": "556a8fe0775a484adcf5b34149ebd3d4ae81d6b1ea3db3b2a8b25dc4383858a7"
  },

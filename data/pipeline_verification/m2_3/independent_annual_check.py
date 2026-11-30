@@ -223,6 +223,20 @@ for r in annual:
         bad(f"{r['cik']} {r['period_end']}: a derived value is labelled verified")
     if r["revenue"] != "" and not r["origin"]:
         bad(f"{r['cik']} {r['period_end']}: no origin label")
+filing_first_seen = {}
+for p_ in sorted((LED / "filings").glob("CIK*.csv")):
+    for r_ in rows(p_):
+        filing_first_seen[(p_.stem[3:], r_["accession_number"])] = r_["first_seen_snapshot"]
+for r in annual:
+    statement = have_check.get((r["cik"], r["period_end"]))
+    if r["revenue_code"] in ("VERIFIED_FROM_STATEMENT", "RESOLVED_BY_STATEMENT", "DERIVED_FROM_STATEMENT") and statement:
+        if r.get("revenue_evidence_retrieved_utc") != statement["retrieved_utc"]:
+            bad(f"{r['cik']} {r['period_end']}: evidence retrieval time {r.get('revenue_evidence_retrieved_utc')!r} != recorded {statement['retrieved_utc']}")
+        seen = filing_first_seen.get((r["cik"], statement["accession"]), seed)
+        if r["origin"] == "OBSERVED" and (seen == seed or statement["retrieved_utc"] < seen[:4] + "-" + seen[4:6] + "-" + seen[6:8] + "T" + seen[9:11] + ":" + seen[11:13] + ":" + seen[13:15] + "Z"):
+            bad(f"{r['cik']} {r['period_end']}: a statement collected after the fact is labelled OBSERVED (back-dated)")
+    elif r.get("revenue_evidence_retrieved_utc"):
+        bad(f"{r['cik']} {r['period_end']}: an evidence time without a statement")
 later = {c["cik"] for cs in captures.values() for c in cs if c["snapshot_id"] > seed}
 for r in annual:
     if r["origin"] == "OBSERVED" and r["cik"] not in later:
