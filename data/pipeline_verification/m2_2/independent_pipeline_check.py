@@ -109,17 +109,27 @@ for folder in ("checkpoints", "verified"):
         if holder.get(r["lease_version"]) != r["run_id"]: problems.append(f"{folder} {r['version']}: written by {r['run_id']} but lease version {r['lease_version']} belonged to {holder.get(r['lease_version'])}")
 for v in versions_of("verified"):
     if not (TGT / "checkpoints" / f"{v['checkpoint_version']:06d}.json").exists(): problems.append("verified points at a checkpoint that does not exist")
-for ck in versions_of("checkpoints"):
+# A git target keeps the tree copies of only the LATEST checkpoint and the one LATEST_VERIFIED points at (older trees stay in git history); the
+# folder target keeps all. A tree is therefore REQUIRED for those two checkpoints, and checked wherever it is present.
+all_checkpoints = versions_of("checkpoints")
+required = set()
+if all_checkpoints: required.add(max(c["version"] for c in all_checkpoints))
+if versions_of("verified"): required.add(max(versions_of("verified"), key=lambda r: r["version"])["checkpoint_version"])
+pruned = 0
+for ck in all_checkpoints:
     for key in ("tree_sha256", "state_tree_sha256"):
         tree = TGT / "trees" / ck[key]
-        if not tree.exists(): problems.append(f"checkpoint {ck['version']}: {key} tree missing"); continue
+        if not tree.exists():
+            if ck["version"] in required: problems.append(f"checkpoint {ck['version']}: {key} tree missing (it is the latest or the verified one)")
+            else: pruned += 1
+            continue
         for rel, meta in json.loads((tree / "TREE.json").read_text())["files"].items():
             if sha((tree / rel).read_bytes()) != meta["sha256"]: problems.append(f"tree {ck[key][:8]} file {rel} fails its fingerprint")
     for h in ck["evidence_sha256"]:
         p = TGT / "evidence" / "blobs" / f"{h}.gz"
         if not p.exists() or sha(gzip.decompress(p.read_bytes())) != h: problems.append(f"checkpoint {ck['version']}: evidence {h[:10]} missing or altered at the target")
 print(f"companies checked: {checked} | captures {len(captures)} | snapshots {len(snapshots)} | events {len(events)} | journal transactions {len(entries)} | "
-      f"lease versions {len(leases)} | checkpoints {len(versions_of('checkpoints'))} | verified records {len(versions_of('verified'))}")
+      f"lease versions {len(leases)} | checkpoints {len(versions_of('checkpoints'))} | verified records {len(versions_of('verified'))} | older trees pruned to git history {pruned}")
 print("PROBLEMS:", len(problems))
 for p in problems[:20]: print("  ", p)
 sys.exit(1 if problems else 0)
