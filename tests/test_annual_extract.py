@@ -466,3 +466,30 @@ def test_an_as_of_in_the_future_is_refused_by_the_command_line_guard():
     AE.assert_not_future(AE.AsOf(utc("2026-11-29T23:56:00Z")), now)          # a minute or two of clock slack
     with pytest.raises(ValueError):
         AE.assert_not_future(AE.AsOf(utc("2026-11-30T12:00:00Z")), now)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Statement evidence is never back-dated (M2.4)
+# ---------------------------------------------------------------------------------------------------------------
+def test_a_seed_era_statement_is_reconstructed_and_shows_when_its_evidence_was_really_retrieved(tmp_path):
+    env, cik, c10 = seeded(tmp_path, RevenueFromContractWithCustomerExcludingAssessedTax=600)
+    check = {(c10, "2025-12-31"): AE.StatementCheckRow(c10, f"K-{cik}-0", "STATEMENT_ROW", "2025-12-31", float(1000 + cik % 7), 1, "2026-02-20T21:30:00Z",
+                                                       "2026-11-29T23:43:27Z", "Revenue")}
+    row = annual(env, "2026-12-01T12:00:00Z", checks=check)[c10].rows[0]
+    assert row["origin"] == "RECONSTRUCTED" and row["revenue_evidence_retrieved_utc"] == "2026-11-29T23:43:27Z"       # collected nine months after the filing
+    assert annual(env, "2026-12-01T12:00:00Z")[c10].rows[0]["revenue_evidence_retrieved_utc"] == ""                 # no statement, no evidence time
+
+
+def test_a_statement_read_after_the_pipeline_saw_the_filing_arrive_is_observed(tmp_path):
+    env, cik, c10 = seeded(tmp_path)
+    env.next_day()
+    env.world.add_filing(cik, "K-NEW", form="10-K", filed="2026-12-02", report="2026-12-31", accepted="2026-12-02T10:00:00.000Z",
+                         facts=[(2000, "2026-01-01", "2026-12-31")])
+    add_fact(env, cik, "K-NEW", "RevenueFromContractWithCustomerExcludingAssessedTax", 900, "2026-01-01", "2026-12-31", filed="2026-12-02")
+    env.run()                                                                         # first seen on 2026-12-02: after the seed
+    def check(retrieved):
+        return {(c10, "2026-12-31"): AE.StatementCheckRow(c10, "K-NEW", "STATEMENT_ROW", "2026-12-31", 2000.0, 1, "2026-12-02T10:00:00Z", retrieved, "Revenue")}
+    later = [r for r in annual(env, "2026-12-05T00:00:00Z", checks=check("2026-12-03T00:00:00Z"))[c10].rows if r["period_end"] == "2026-12-31"][0]
+    assert later["origin"] == "OBSERVED" and later["revenue_code"] == "VERIFIED_FROM_STATEMENT"
+    stale = [r for r in annual(env, "2026-12-05T00:00:00Z", checks=check("2026-12-01T00:00:00Z"))[c10].rows if r["period_end"] == "2026-12-31"][0]
+    assert stale["origin"] == "RECONSTRUCTED"                                         # a statement dated before we even saw the filing cannot be "observed"

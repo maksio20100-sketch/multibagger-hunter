@@ -1,0 +1,5 @@
+# Test dependencies for CI (the pipeline's own runtime is the hashed requirements-pipeline.txt, installed first).
+# Exact top-level pins; transitive test-only packages float (CI never publishes anything).
+pytest==8.4.2
+streamlit==1.50.0
+PyYAML==6.0.3

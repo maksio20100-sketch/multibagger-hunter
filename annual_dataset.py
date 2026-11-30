@@ -47,7 +47,7 @@ def ledger_tree_sha256(ledger_dir: Path) -> str:
 # Statement checks (live: a few requests per flagged company; offline: only what is already stored)
 # ---------------------------------------------------------------------------------------------------------------
 def run_statement_checks(ledger_dir: Path, members: List[Any], as_of: AE.AsOf, policy: AE.FreshnessPolicy, checks_path: Path,
-                         collector: Any, run_context: str, now: Callable[[], datetime]) -> List[Dict[str, str]]:
+                         collector: Any, run_context: str, now: Callable[[], datetime], failures: Optional[List[str]] = None) -> List[Dict[str, str]]:
     """Check the newest 10-K of every company whose revenue is unsettled and not yet checked. Returns the rows appended."""
     existing = ledger.read_csv(checks_path) if Path(checks_path).exists() else []
     done = {r["accession"] for r in existing}
@@ -59,6 +59,10 @@ def run_statement_checks(ledger_dir: Path, members: List[Any], as_of: AE.AsOf, p
         if filing["accession_number"] in done:
             continue
         result = SC.check_filing(collector, int(company.cik10), filing["accession_number"])
+        if result.status == "FETCH_FAILED":  # transient: NOT recorded as an answer, so the next run asks again
+            if failures is not None:
+                failures.append(f"{company.cik10} {filing['accession_number']}: {result.detail}")
+            continue
         rev = result.revenue
         page_row = collector.manifest.latest(f"{SC.filing_base_url(int(company.cik10), filing['accession_number'])}/{result.page}") if result.page else None
         retrieved = (page_row or {}).get("retrieved_utc") or now().strftime("%Y-%m-%dT%H:%M:%SZ")  # the ORIGINAL download time, also on a re-run from stored evidence

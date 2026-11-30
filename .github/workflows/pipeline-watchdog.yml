@@ -1,0 +1,38 @@
+# Watchdog: reads the heartbeat on the status branch and FAILS (so GitHub notifies you) if there has been no successful pipeline run recently.
+# Read-only. Manual only until the owner enables the schedule (see docs/M2_CLOUD.md).
+name: M2 pipeline watchdog
+
+on:
+  workflow_dispatch:
+  # schedule:
+  #   - cron: "23 9 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m2-pipeline-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the pinned dependencies (hash-verified)
+        run: python -m pip install --disable-pip-version-check --require-hashes --no-deps -r requirements-pipeline.txt
+
+      - name: Check the heartbeat
+        env:
+          PIPELINE_GIT_TOKEN: ${{ github.token }}
+        run: python scripts/pipeline_cloud.py watchdog --max-age-hours 30

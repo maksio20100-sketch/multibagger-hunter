@@ -1,0 +1,157 @@
+"""scripts/pipeline_cloud.py: bootstrap, dry-run (read-only), publish, preflight, source-version refusal, watchdog."""
+
+import argparse
+import importlib.util
+import json
+import sys
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import git_target as GT  # noqa: E402
+import pipeline_engine as PE  # noqa: E402
+import provenance  # noqa: E402
+import sec_client  # noqa: E402
+from fake_pipeline_sec import Env  # noqa: E402
+from test_git_target import git  # noqa: E402
+from test_publish_target import make_remote  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("pipeline_cloud", ROOT / "scripts" / "pipeline_cloud.py")
+PC = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(PC)
+
+PROV = provenance.Provenance(commit="abc1234", source_dirty=False, data_dirty=False)
+
+
+@pytest.fixture(autouse=True)
+def clean_faults():
+    yield
+    PE.FAULT = None
+
+
+class Project:
+    def __init__(self, tmp_path, monkeypatch):
+        self.tmp = tmp_path
+        self.env = Env(tmp_path / "env", n=3)
+        self.remote = make_remote(tmp_path)
+        monkeypatch.setattr(PC.active_universe, "load_active_universe", lambda root: self.env.universe)
+        monkeypatch.setattr(sec_client, "fetch_bytes", lambda url: self.env.world.fetch(url))
+        monkeypatch.setattr(PC, "now_utc", lambda: self.env.world.clock)
+        monkeypatch.setattr(PC.provenance, "git_provenance", lambda root: PROV)
+        monkeypatch.setattr(PC, "write_step_summary", lambda text: None)
+        # a seeded ledger as the owner would have it locally
+        self.env.run()
+        self.annual = tmp_path / "annual"
+        self.annual.mkdir()
+
+    def args(self, command, **kw):
+        base = dict(remote=self.remote, data_branch="data", status_branch="status/m2-pipeline", mode="dry-run", budget=400, expect_commit="abc1234",
+                    ledger_dir=self.env.ledger_dir, evidence_dir=self.env.evidence_dir, annual_dir=self.annual, force_new_checkpoint=False, max_age_hours=30.0)
+        base.update(kw)
+        return argparse.Namespace(**base)
+
+    def bootstrap(self, **kw):
+        return PC.cmd_bootstrap(self.args("bootstrap", **kw))
+
+    def run(self, **kw):
+        return PC.cmd_run(self.args("run", **kw))
+
+    def head(self, branch="data"):
+        return git(self.remote, "rev-parse", branch).strip()
+
+    def branches(self):
+        return git(self.remote, "for-each-ref", "--format=%(refname:short)").split()
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    return Project(tmp_path, monkeypatch)
+
+
+def test_a_run_before_bootstrap_is_refused_before_anything_is_polled_or_written(project):
+    head = project.head()
+    calls = len(project.env.world.calls)
+    assert project.run() == PC.EXIT_PREFLIGHT and project.run(mode="publish") == PC.EXIT_PREFLIGHT
+    assert project.head() == head and len(project.env.world.calls) == calls
+
+
+def test_bootstrap_publishes_all_referenced_evidence_and_the_seed_as_an_unverified_checkpoint(project, tmp_path):
+    assert project.bootstrap() == PC.EXIT_OK
+    target = GT.GitTarget(tmp_path / "audit", project.remote, "data")
+    checkpoint = target.latest_checkpoint()
+    assert checkpoint and target.latest_verified() is None and target.verify_published() == []
+    assert target.verify_remote_evidence(checkpoint["evidence_sha256"]) == [] and len(checkpoint["evidence_sha256"]) >= 6
+    assert project.bootstrap() == PC.EXIT_OK                               # a second bootstrap does nothing
+    target.sync()
+    assert target.latest_checkpoint()["version"] == checkpoint["version"]
+    assert target.current_lease()["state"] == "released"                    # and the first one gave its lease back
+
+
+def test_a_dry_run_runs_every_gate_but_changes_nothing_on_the_remote(project):
+    project.bootstrap()
+    heads = {b: project.head(b) for b in project.branches()}
+    project.env.world.advance(days=1)
+    cik = project.env.ciks[0]
+    project.env.world.add_filing(cik, "Q-NEW", form="10-Q", filed="2026-12-02", accepted="2026-12-02T10:00:00.000Z", facts=[(3000, "2026-07-01", "2026-09-30")])
+    code = project.run(mode="dry-run")
+    assert code == PC.EXIT_OK
+    assert {b: project.head(b) for b in project.branches()} == heads                      # no push of any kind, no new branch, no heartbeat
+
+
+def test_publish_moves_the_pointer_writes_heartbeats_and_a_second_run_changes_nothing(project, tmp_path):
+    project.bootstrap()
+    assert project.run(mode="publish") == PC.EXIT_OK
+    target = GT.GitTarget(tmp_path / "audit", project.remote, "data")
+    verified = target.latest_verified()
+    assert verified and verified["details"]["code_commit"] == "abc1234"
+    beat = json.loads(git(project.remote, "show", "status/m2-pipeline:heartbeat.json"))
+    assert beat["last_success"]["event"] == "FINISHED" and beat["last_success"]["gate_passed"] is True and beat["last_success"]["code_commit"] == "abc1234"
+    project.env.world.advance(days=1)
+    assert project.run(mode="publish") == PC.EXIT_OK
+    assert GT.GitTarget(tmp_path / "audit2", project.remote, "data").latest_verified()["version"] == verified["version"]
+
+
+def test_publish_refuses_a_different_source_version_and_says_so_on_the_status_branch(project):
+    project.bootstrap()
+    head = project.head()
+    assert project.run(mode="publish", expect_commit="deadbee") == PC.EXIT_STOPPED
+    assert project.head() == head
+    beat = json.loads(git(project.remote, "show", "status/m2-pipeline:heartbeat.json"))
+    assert beat["last_beat"]["event"] == "FAILED" and "must run" in beat["last_beat"]["detail"] and "last_success" not in beat
+
+
+def test_publish_refuses_a_modified_source_tree(project, monkeypatch):
+    project.bootstrap()
+    monkeypatch.setattr(PC.provenance, "git_provenance", lambda root: provenance.Provenance(commit="abc1234", source_dirty=True, source_dirty_paths=["x.py"]))
+    assert project.run(mode="publish") == PC.EXIT_STOPPED
+
+
+def test_a_dry_run_stops_when_a_publisher_holds_a_live_lease(project, tmp_path):
+    project.bootstrap()
+    holder = GT.GitTarget(tmp_path / "holder", project.remote, "data")
+    holder.acquire("a-live-publisher", project.env.world.clock, timedelta(hours=3))
+    assert project.run(mode="dry-run") == PC.EXIT_STOPPED
+
+
+def test_an_unhealthy_run_returns_failure_and_does_not_move_last_success(project):
+    project.bootstrap()
+    project.run(mode="publish")
+    project.env.world.advance(days=1)
+    project.env.world.fail(f"CIK{project.env.ciks[0]:010d}.json", exc=sec_client.SecError("HTTP 503"), times=9)
+    assert project.run(mode="publish") == PC.EXIT_UNHEALTHY
+    beat = json.loads(git(project.remote, "show", "status/m2-pipeline:heartbeat.json"))
+    assert beat["last_beat"]["gate_passed"] is False and beat["last_success"]["utc"] != beat["last_beat"]["utc"]
+
+
+def test_the_watchdog_reports_a_fresh_stale_or_missing_heartbeat(project):
+    project.bootstrap()
+    assert project.run(mode="publish") == PC.EXIT_OK
+    assert PC.cmd_watchdog(project.args("watchdog")) == PC.EXIT_OK
+    project.env.world.advance(hours=31)
+    assert PC.cmd_watchdog(project.args("watchdog")) == PC.EXIT_UNHEALTHY
+    assert PC.cmd_watchdog(project.args("watchdog", status_branch="status/never-written")) == PC.EXIT_UNHEALTHY

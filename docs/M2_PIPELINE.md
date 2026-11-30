@@ -1,6 +1,6 @@
 # M2: the automated financial-data pipeline
 
-Status: **M2.1 approved (2026-11-29). M2.2 (incremental pipeline) is implemented and committed locally; M2.3 (annual dataset, consolidated revenue, freshness, income-statement verification) is implemented and committed locally. Nothing is pushed, deployed or published remotely, and no production automation is enabled.**
+Status: **M2.1 approved (2026-11-29). M2.2 (incremental pipeline) is implemented and committed locally; M2.3 (annual dataset, consolidated revenue, freshness, income-statement verification) is implemented and committed locally. M2.4 (cloud automation: git publish target, workflows, heartbeats, automated statement verification) is implemented and tested locally; see `docs/M2_CLOUD.md`. Nothing is pushed, deployed or published remotely, and no production automation is enabled.**
 Approved architecture, decisions and safeguards: see the M2 proposal and checkpoints in the project history; this file records what exists.
 
 ## M2.1 in one paragraph
@@ -193,10 +193,16 @@ dataset is for the Nov-2026 engineering universe (not survivorship-bias-free, no
 
 ## Tracked for M2.4 (not done; each needs the M2.4 scope or an approval)
 
-1. **Statement-verification automation.** `scripts/annual.py check-statements` is run by hand. The daily pipeline does not run it, so a new 10-K for a company whose revenue the
+1. ~~**Statement-verification automation.**~~ **DONE in M2.4** (the engine runs it for newly flagged filings; see `docs/M2_CLOUD.md`). Original note: `scripts/annual.py check-statements` is run by hand. The daily pipeline does not run it, so a new 10-K for a company whose revenue the
    ledger cannot settle blocks `LATEST_VERIFIED` (`REVENUE_UNVERIFIED` / `REVENUE_LAGGING` / `REVENUE_MISSING`) until someone runs it. M2.4 should call it inside the pipeline
    run (only for newly flagged filings, at most two requests each, inside the run's request budget, evidence published before the pointer moves), and add the check rows to the checkpoint.
 2. The git-based publish target (the local-folder target copies whole trees per checkpoint), and the scheduled, lease-holding workflow (needs the owner's approval to enable).
 3. Python 3.12 is unproven until CI can run; the M0 weekly spike workflow results are unverified.
 4. Statement checks cover the newest 10-K of flagged companies only; older flagged years keep their ledger reason codes.
 5. Freshness defaults (FP-1) are engineering values to be reviewed before M5.
+
+## M2.4 summary
+
+Cloud automation is in `docs/M2_CLOUD.md`: the git-based publish target (fast-forward-only pushes as the compare-and-swap), status-branch heartbeats, automated statement
+verification, the verified-dataset publication gate, GitHub workflows (CI on Python 3.12, pipeline in safe dry-run mode, watchdog; no schedule active), hash-pinned dependencies,
+and the data-only Streamlit viewer. Remaining revenue gaps: `docs/M2_REVENUE_GAPS.md`.

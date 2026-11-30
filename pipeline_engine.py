@@ -20,12 +20,16 @@ is not written; a run that finds nothing new writes nothing to the ledger.
 """
 
 import json
+import shutil
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import active_universe
+import annual_dataset as AD
+import annual_extract as AE
 import ledger
 import ledger_journal as J
 import ledger_scope
@@ -72,6 +76,9 @@ class RunContext:
     policy: QuarantinePolicy = field(default_factory=QuarantinePolicy.none)
     prov: Optional[provenance.Provenance] = None
     quality_check: Optional[Callable[["RunContext"], List[Tuple[int, str]]]] = None  # M2.3: (cik, reason_code) for data that is unreliable
+    freshness_policy_path: Optional[Path] = None   # M2.4: when set, statement verification, the freshness gate and the published dataset are ON
+    expect_commit: Optional[str] = None            # M2.4: the source version this run MUST be running (the workflow's commit)
+    require_clean_source: bool = False             # M2.4: refuse to publish from a modified source tree
     state: Any = None
     log: Callable[[str], None] = lambda s: None
 
@@ -298,6 +305,31 @@ def verify_ledger_state(ctx: RunContext, deep: bool = True) -> List[str]:
     return problems
 
 
+def statement_checks_path(ctx: RunContext) -> Path:
+    return Path(ctx.state_dir) / "statement_checks.csv"
+
+
+def quality_problems(ctx: RunContext) -> List[Tuple[int, str]]:
+    """(cik, reason code) for every company whose required data is stale/missing/ambiguous: the freshness policy plus any extra hook."""
+    problems: List[Tuple[int, str]] = []
+    if ctx.freshness_policy_path:
+        problems += AD.make_quality_check(ctx.freshness_policy_path, statement_checks_path(ctx))(ctx)
+    if ctx.quality_check:
+        problems += ctx.quality_check(ctx)
+    return problems
+
+
+def check_source_version(ctx: RunContext) -> None:
+    """The run must be running the source version it is supposed to run (and, when asked, an unmodified one): checked BEFORE the lease is taken."""
+    prov = ctx.prov or provenance.Provenance()
+    if ctx.expect_commit:
+        have = prov.commit or ""
+        if have == "unknown" or not have or not (have.startswith(ctx.expect_commit) or ctx.expect_commit.startswith(have)):
+            raise PipelineAbort(f"this run is on source version {have or 'unknown'} but must run {ctx.expect_commit}: refusing")
+    if ctx.require_clean_source and prov.source_dirty is not False:
+        raise PipelineAbort("the source tree is modified or its state is unknown: refusing to publish from it")
+
+
 def evaluate_gate(ctx: RunContext, outcome: str, store: StateStore) -> Tuple[bool, List[str]]:
     """May LATEST_VERIFIED advance? Only if the run was clean, the ledger verifies deeply, every company is FRESH or explicitly quarantined by a
     documented unexpired policy, and no required data is pending, missing or unreliable without such a policy."""
@@ -305,10 +337,9 @@ def evaluate_gate(ctx: RunContext, outcome: str, store: StateStore) -> Tuple[boo
     if outcome not in (NO_CHANGE_OK, CHANGES_CAPTURED):
         reasons.append(f"run outcome {outcome}")
     reasons += [f"{p['cik']} {p['state']}: {p['detail']}" for p in blocking_problems(store, ctx.universe.ciks, ctx.policy, ctx.now(), ctx.config)]
-    if ctx.quality_check:
-        for cik, code in ctx.quality_check(ctx):
-            if ctx.policy.match(cik, code, ctx.now().date()) is None:
-                reasons.append(f"{cik:010d} {code}: unreliable data with no documented quarantine policy")
+    for cik, code in quality_problems(ctx):
+        if ctx.policy.match(cik, code, ctx.now().date()) is None:
+            reasons.append(f"{cik:010d} {code}: unreliable data with no documented quarantine policy")
     if not reasons:
         if ctx.target:
             _pull_evidence(ctx)
@@ -325,6 +356,12 @@ def referenced_evidence(ctx: RunContext, poll_manifest: sec_fetch.Manifest) -> S
     cap_manifest = ctx.ledger_dir / "fetch_manifest.csv"
     if cap_manifest.exists():
         shas |= {r["sha256"] for r in ledger.read_csv(cap_manifest) if r["outcome"] == sec_fetch.OK}
+    statement_manifest = Path(ctx.state_dir) / "statement_manifest.csv"   # income-statement pages and filing summaries (M2.3/M2.4)
+    if statement_manifest.exists():
+        shas |= {r["sha256"] for r in ledger.read_csv(statement_manifest) if r["outcome"] == sec_fetch.OK}
+    if statement_checks_path(ctx).exists():
+        for r in ledger.read_csv(statement_checks_path(ctx)):
+            shas |= {r["page_sha256"], r["summary_sha256"]}
     return {s for s in shas if s}
 
 
@@ -426,12 +463,23 @@ def _prepare_local_state(ctx: RunContext) -> str:
     return "clean"
 
 
+def _build_dataset(ctx: RunContext, out_dir: Path) -> Tuple[Path, Dict[str, str]]:
+    """The annual dataset for the verified ledger, built into `out_dir`, with its statement evidence tables. The fingerprint (annual rows and issues) is
+    what decides whether the published dataset changed."""
+    AD.build_dataset(ctx.ledger_dir, ctx.universe.members, AE.AsOf(ctx.now()), ctx.freshness_policy_path, statement_checks_path(ctx), out_dir, ctx.prov)
+    for name in ("statement_checks.csv", "statement_manifest.csv"):
+        if (Path(ctx.state_dir) / name).exists():
+            shutil.copyfile(Path(ctx.state_dir) / name, out_dir / name)
+    return out_dir, {name: AD.file_sha256(out_dir / name) for name in ("annual.csv", "issues.csv")}
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # One run
 # ---------------------------------------------------------------------------------------------------------------
 def run_pipeline(ctx: RunContext) -> RunResult:
     started = ctx.now()
     result = RunResult()
+    check_source_version(ctx)
     ttl = timedelta(hours=ctx.config.lease_ttl_hours)
     fence: Optional[PT.Fence] = ctx.target.acquire_or_takeover(ctx.run_id, started, ttl) if ctx.target else None
     lost_lease = False
@@ -486,6 +534,18 @@ def run_pipeline(ctx: RunContext) -> RunResult:
                 result.outcome, result.detail = BLOCKED, str(exc)[:200]
             except sec_fetch.BudgetExceeded as exc:
                 result.outcome, result.detail = PARTIAL, str(exc)[:200]
+            if ctx.freshness_policy_path and result.outcome != BLOCKED:  # income-statement verification of newly flagged reports (at most 2 requests each)
+                try:
+                    stmt = sec_fetch.Collector(sec_fetch.Manifest(Path(ctx.state_dir) / "statement_manifest.csv", FETCH_COLUMNS, "run_context"), ctx.evidence_dir,
+                                               ctx.run_id, fetch=counted, now=ctx.now, min_interval=ctx.config.min_interval)
+                    failures: List[str] = []
+                    added = AD.run_statement_checks(ctx.ledger_dir, ctx.universe.members, AE.AsOf(ctx.now()), AE.FreshnessPolicy.load(ctx.freshness_policy_path),
+                                                    statement_checks_path(ctx), stmt, ctx.run_id, ctx.now, failures)
+                    ctx.log(f"statement checks: {len(added)} filings checked, {len(failures)} failed and will be retried")
+                except sec_fetch.CollectionBlocked as exc:
+                    result.outcome, result.detail = BLOCKED, str(exc)[:200]
+                except sec_fetch.BudgetExceeded as exc:
+                    result.outcome, result.detail = PARTIAL, str(exc)[:200]
             result.requests = counter["n"]
             if result.outcome == NO_CHANGE_OK:
                 if result.polls_failed:
@@ -513,10 +573,18 @@ def run_pipeline(ctx: RunContext) -> RunResult:
                 verified = ctx.target.latest_verified()
                 held_tree = (json.loads((ctx.target.root / "checkpoints" / f"{verified['checkpoint_version']:06d}.json").read_text())["tree_sha256"]
                              if verified else None)
-                if gate_ok and checkpoint["tree_sha256"] != held_tree:  # a poll that changed nothing does not move the pointer
-                    _fault("before_verified")
-                    ctx.target.advance_verified(fence, ctx.now(), checkpoint["version"], {"run_id": ctx.run_id, "outcome": result.outcome})
-                    _fault("after_verified")
+                if gate_ok:
+                    with tempfile.TemporaryDirectory(prefix="dataset_") as scratch:
+                        dataset_dir, fingerprint = (_build_dataset(ctx, Path(scratch)) if ctx.freshness_policy_path else (None, None))
+                        previous = ((verified or {}).get("details") or {}).get("dataset")
+                        if checkpoint["tree_sha256"] != held_tree or (fingerprint is not None and fingerprint != previous):  # nothing new: the pointer stays
+                            _fault("before_verified")
+                            details = {"run_id": ctx.run_id, "outcome": result.outcome,
+                                       "code_commit": (ctx.prov or provenance.Provenance()).csv_fields().get("code_commit", "unknown")}
+                            if fingerprint is not None:
+                                details["dataset"] = fingerprint
+                            ctx.target.advance_verified(fence, ctx.now(), checkpoint["version"], details, dataset_dir=dataset_dir)
+                            _fault("after_verified")
     except PT.LeaseLost:
         lost_lease = True
         result.outcome, result.detail = FAILED_RUN, "LEASE_LOST: another writer holds the current lease; nothing further was published"

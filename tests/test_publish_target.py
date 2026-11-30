@@ -11,16 +11,33 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import ledger  # noqa: E402
+import git_target as GT  # noqa: E402
 import ledger_journal as J  # noqa: E402
 import publish_target as PT  # noqa: E402
+import subprocess  # noqa: E402
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 TTL = timedelta(hours=3)
 
 
-@pytest.fixture
-def world(tmp_path):
-    target = PT.LocalDirTarget(tmp_path / "target")
+def make_remote(tmp_path, name="remote.git", branch="data"):
+    """A bare repository standing in for GitHub, with the data branch already created (as a person would have pushed it)."""
+    remote = tmp_path / name
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    GT.GitTarget(tmp_path / f"{name}.seed", str(remote), branch, create_branch=True)
+    return str(remote)
+
+
+def settle(target):
+    """For the git target a change only counts once it is committed to the branch (a local edit is discarded by the next fetch)."""
+    if isinstance(target, GT.GitTarget):
+        target._push("test: damage the published state")
+
+
+@pytest.fixture(params=["local", "git"])
+def world(tmp_path, request):
+    target = (PT.LocalDirTarget(tmp_path / "target") if request.param == "local"
+              else GT.GitTarget(tmp_path / "clone", make_remote(tmp_path), "data"))
     ev = tmp_path / "evidence"
     sha = ledger.store_blob(ev, b"raw SEC bytes")
     led, state = tmp_path / "ledger", tmp_path / "state"
@@ -41,6 +58,8 @@ def test_only_one_writer_can_hold_a_live_lease_and_versions_increase(world):
 
 def test_two_simultaneous_acquirers_cannot_both_win(world):
     target, *_ = world
+    if isinstance(target, GT.GitTarget):
+        pytest.skip("one working copy cannot be shared by threads; the git race is tested with separate clones in test_git_target.py")
     wins, errors = [], []
 
     def go(name):
@@ -87,6 +106,7 @@ def test_an_expired_lease_is_not_taken_over_when_the_published_state_is_damaged(
     ck = target.put_checkpoint(a, T0, led, state, "A", [sha])
     tree_file = next((target.root / "trees" / ck["tree_sha256"]).glob("a.csv"))
     tree_file.write_bytes(tree_file.read_bytes() + b"damage")
+    settle(target)
     with pytest.raises(PT.TakeoverRefused):
         target.takeover("B", T0 + timedelta(hours=4), TTL)
     assert target.current_lease()["holder"] == "A"                                # nothing changed
@@ -125,6 +145,7 @@ def test_a_verified_pointer_can_only_point_at_a_published_checkpoint_and_restore
     assert (new_led / "a.csv").read_bytes() == (led / "a.csv").read_bytes() and (new_state / "company_state.json").exists()
     assert J.verify_history(new_led) == []
     (target.root / "trees" / ck["tree_sha256"] / "a.csv").write_bytes(b"id,v\n9,z\n")
+    settle(target)
     with pytest.raises(PT.TargetCorrupt):
         target.restore_checkpoint(ck, tmp_path / "again" / "ledger", tmp_path / "again" / "state")
 

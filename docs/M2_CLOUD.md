@@ -1,0 +1,111 @@
+# M2.4: the cloud pipeline (GitHub Actions + the data branch)
+
+Status: **implemented and tested locally against a bare git repository standing in for GitHub; nothing has been pushed, no workflow has run on GitHub, and no
+schedule is active.** This page explains what exists, what protects the data, and the exact manual steps to test it on GitHub.
+
+## The idea in plain words
+
+A GitHub runner is a fresh computer that disappears after every run. So everything that must survive lives on **a git branch**, and each run (1) restores
+what it needs from the branch, (2) asks the SEC what changed, (3) collects only what is new, (4) checks the result against strict gates, and (5) publishes
+to the branch in small, checked steps. If a run dies at any moment, the next run (on a completely new machine) picks up from the last published step.
+
+| Piece | File | What it does |
+|---|---|---|
+| Git publish target | `git_target.py` | Same rules as the local-folder target (leases, fencing, evidence-before-ledger, checkpoints), but the state lives on the data branch. The atomic "compare-and-swap" is a **fast-forward-only push**: if anybody committed in between, the push is rejected. Never a force-push. |
+| Status heartbeats | `status_branch.py` | A separate branch `status/m2-pipeline` holds `heartbeat.json` + a capped `history.jsonl`. The data branch stays quiet. A failed heartbeat never fails a run. |
+| Engine additions | `pipeline_engine.py` | Statement verification of newly flagged reports, freshness gate, verified dataset publication, source-version check. |
+| Entry point | `scripts/pipeline_cloud.py` | `bootstrap` (once), `run --mode dry-run|publish`, `watchdog`. |
+| Workflows | `.github/workflows/ci.yml`, `pipeline.yml`, `pipeline-watchdog.yml` | CI on Python 3.12; the pipeline (manual, dry-run by default); the watchdog. |
+| Pinned dependencies | `requirements-pipeline.txt` (exact versions **with SHA-256 hashes**), `requirements-ci.txt` | Installed with `--require-hashes`: a replaced package is refused. |
+| Data-only viewer | `data_app/` | A separate, read-only Streamlit app for the published dataset. `app.py` is untouched. |
+
+## What is on the data branch (`data/m2-ledger-engineering-v1`)
+
+```
+pipeline/lease/NNNNNN.json          write-once lease versions (who may write, until when)
+pipeline/evidence/blobs/<sha>.gz    every raw SEC document the ledger refers to, named by its SHA-256 (git de-duplicates)
+pipeline/trees/<sha>/               ledger + state copies named by checkpoints (HEAD keeps the latest checkpoint and the verified one; history keeps the rest)
+pipeline/checkpoints/, verified/    write-once records (LATEST_VERIFIED is the highest verified/ record)
+data/ledger_engineering_v1/         the VERIFIED ledger  \  replaced only inside the SAME commit that moves LATEST_VERIFIED,
+data/annual_engineering_v1/         the VERIFIED dataset /  so they are visible if and only if verified
+data/PUBLICATION.json
+```
+Raw evidence and credentials are never on `main` (`evidence/` and `.streamlit/secrets.toml` are git-ignored; the workflow keeps no token in the checkout).
+
+## The order of every run, and why each step is safe
+
+1. **Source version check** (before anything else): the run must be on exactly the commit the workflow passes (`--expect-commit "$GITHUB_SHA"`); a publish also
+   needs an unmodified source tree. Otherwise it stops without taking a lease.
+2. **Preflight**: the branch must have a checkpoint (bootstrapped) and everything published must verify, including every evidence file's SHA-256.
+3. **Lease**: a new lease version is committed and pushed. Only one writer can win; an expired lease is taken over automatically, but only after the branch verifies clean.
+4. **Restore** (a new runner has nothing): ledger, state and evidence come from the latest checkpoint; fingerprints are re-checked.
+5. **Collect**: poll each company's filing list; capture facts only when something changed; pending-facts retries on days 1, 2, 3, 7; settle recheck after 7 days; monthly reconciliation (5 companies per run).
+6. **Statement verification** (new): for each company whose revenue the facts cannot settle (freshness policy FP-1), the newest 10-K's income statement is read: at most two
+   requests per filing, inside the same request budget, evidence kept. A failed download is NOT recorded as an answer, so the next run asks again.
+7. **Publish, in this order** (each step is its own fast-forward-only push, and each re-checks the CURRENT lease version first):
+   evidence (in batches, then re-read from the branch) → checkpoint (refused unless every evidence file it names is already on the branch) → *only if the gate passes*:
+   the verified dataset **and** the LATEST_VERIFIED pointer in one commit.
+8. **Gate**: every company FRESH or explicitly quarantined by a documented, unexpired policy; the ledger verifies deeply; freshness policy satisfied; run outcome clean.
+   If it fails, the previous verified dataset and pointer are exactly as they were.
+9. **Heartbeat** on the status branch, then the lease is released.
+
+**Why an expired writer can never publish:** the branch head is the lock. A writer that paused and wakes up after a takeover has a stale head; its push is rejected
+(`LeaseLost`), and if it re-fetches first, the current-lease check refuses it. Both paths are tested.
+
+## Reconstructed versus observed (nothing is back-dated)
+
+* Facts first seen at the seed snapshot are RECONSTRUCTED (placed in time by filing acceptance). Facts first seen by a later run are OBSERVED.
+* A statement verification keeps its **true retrieval time** (`revenue_evidence_retrieved_utc`, `retrieved_utc` in `statement_checks.csv`). A statement read long after its filing
+  (the seven seed-era ones) stays RECONSTRUCTED; only a statement read after the pipeline itself saw the filing arrive is OBSERVED.
+* On the `acceptance` as-of basis a value is knowable from the filing's acceptance time (that is what the filing said); on the `observed` basis it is visible only from the moment we retrieved it.
+
+## Workflow safety (all checked by `tests/test_workflows.py`)
+
+* `pipeline.yml` is **manual only**; the `schedule:` block is commented out. Its default mode is `dry-run`.
+* `dry-run` job: `permissions: contents: read` (the server itself refuses writes) and the pipeline opens the branch read-only: its commits stay in a throw-away clone.
+* `publish` job: `permissions: contents: write` and nothing else; it runs only if started by hand with mode `publish`, on `main`, **and** the repository variable `PIPELINE_PUBLISH_ENABLED` is exactly `true`.
+* Top-level `permissions: {}`; every action pinned to a full commit SHA; checkouts keep no token; no `pull_request_target`; no `${{ }}` expression inside shell scripts;
+  the only secret is `SEC_USER_AGENT`, passed as an environment variable to the one step that needs it; the git token is the workflow's own short-lived `GITHUB_TOKEN`
+  handed to git through its environment for single commands (never in a file, URL or log).
+* One run at a time (`concurrency`, never cancelled mid-publish) and, independently, the lease on the branch.
+* Python 3.12 and hash-pinned dependencies in every job.
+
+## Manual steps to test on GitHub (in this order; nothing here has been done)
+
+1. **Push `main`** (workflows and code): `git push origin main`. Open the Actions tab: **CI** runs on Python 3.12 by itself. It must be green: this is the first proof that the suite passes on 3.12.
+2. **Push the data branch**: `git push origin data/m2-ledger-engineering-v1`.
+3. **Add the repository secret** `SEC_USER_AGENT` (Settings → Secrets and variables → Actions → New repository secret), in the form `MultibaggerHunter your-email@example.com` (the same value the M0 spike uses).
+4. **Settings → Actions → General → Workflow permissions**: choose "Read repository contents and packages permissions". The jobs ask for what they need.
+5. **Protect the two branches** (Settings → Rules → New branch ruleset, target `data/m2-ledger-engineering-v1` and `status/m2-pipeline`): block force pushes and deletions; do NOT require pull requests (the pipeline pushes directly). 
+6. **Bootstrap, once, from your Mac** (publishes the seed and all 3,632+ evidence files, about 130 MB, to the data branch; no SEC requests). It uses your existing GitHub login (git credential helper); if git asks for credentials,
+   run it as shown with a token from the GitHub CLI instead:
+   ```bash
+   PIPELINE_GIT_TOKEN=$(gh auth token) .venv/bin/python scripts/pipeline_cloud.py bootstrap --remote https://github.com/<owner>/<repo>.git \
+     --ledger-dir <checkout of the data branch>/data/ledger_engineering_v1 --evidence-dir evidence --annual-dir <checkout of the data branch>/data/annual_engineering_v1
+   ```
+   (`<checkout of the data branch>`: `git worktree add ../mh-data data/m2-ledger-engineering-v1`.)
+7. **Dry run**: Actions → "M2 pipeline" → Run workflow → mode `dry-run`. It polls the SEC (about 105 requests), runs every gate, writes nothing. Read the job summary: outcome, gate, requests.
+8. **Only if the dry run is clean**: Settings → Secrets and variables → Actions → Variables → New repository variable `PIPELINE_PUBLISH_ENABLED` = `true`; run the workflow once by hand with mode `publish`.
+   Check: the data branch has a new `verified/` record and updated `data/annual_engineering_v1/`; the status branch has `heartbeat.json`.
+9. **Production schedule (later, your decision)**: uncomment the `schedule:` block in `pipeline.yml` (and in `pipeline-watchdog.yml`) and push. Until then nothing runs by itself.
+10. **Data-only viewer test**: locally, `DATA_SOURCE=<checkout of the data branch> .venv/bin/streamlit run data_app/streamlit_app.py`. On Streamlit Community Cloud create a NEW app (repository, branch `main`, main file
+    `data_app/streamlit_app.py`) and add the secret `DATA_SOURCE = "https://raw.githubusercontent.com/<owner>/<repo>/data/m2-ledger-engineering-v1"`. The production app is not modified.
+
+## If something goes wrong
+
+| Symptom | Meaning | What to do |
+|---|---|---|
+| Preflight failed: "no checkpoint yet" | bootstrap not done | step 6 |
+| Preflight failed: evidence or tree fails its fingerprint | the branch is damaged | stop; do not run; restore the branch from your local data branch / evidence backups and investigate |
+| `STOPPED: this run is on source version X but must run Y` | the workflow ran a different commit than expected | normally impossible; check the run's commit |
+| Run unhealthy (red) but "gate" lists a company | that company needs attention (stale revenue, failed poll, unverifiable statement) | read the job summary; a documented quarantine entry (with rationale and review date) is the only way to accept it |
+| Watchdog red | no successful run in 30 hours | open the last pipeline run |
+| `LEASE_LOST` | another writer (or a person's commit) moved the branch | nothing was lost; the next run continues; look at who committed |
+
+## Known limitations (tracked)
+
+* Python 3.12 is proven only once CI has run on GitHub (not available on this Mac; the suite passes on 3.9 here).
+* The git target keeps whole ledger copies only for two checkpoints at HEAD; the branch grows with evidence (about 130 MB now) and history. If it approaches GitHub's size guidance, evidence can move to its own branch without changing the format.
+* A GitHub outage mid-run leaves a lease that expires after 3 hours; the next run takes over only after verification.
+* Statement verification covers the newest 10-K of flagged companies; older gap years are documented in `docs/M2_REVENUE_GAPS.md`.
+* The status-branch heartbeat proves the pipeline ran, not that the data is right; the gate does that.

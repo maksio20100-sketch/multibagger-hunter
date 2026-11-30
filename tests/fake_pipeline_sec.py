@@ -25,6 +25,7 @@ class World:
         self.co: Dict[int, Dict[str, List[Dict[str, Any]]]] = {c: {"filings": [], "facts": []} for c in ciks}
         self.calls: List[str] = []
         self.faults: List[Dict[str, Any]] = []
+        self.statements: Dict[str, bytes] = {}   # url -> document, for the income-statement pages (M2.4)
         for cik in ciks:
             self.add_filing(cik, f"K-{cik}-0", form="10-K", filed="2026-02-20", report="2025-12-31", accepted="2026-02-20T21:30:00.000Z",
                             facts=[(1000 + cik % 7, "2025-01-01", "2025-12-31")])
@@ -52,6 +53,18 @@ class World:
 
     def remove_filing(self, cik: int, accn: str) -> None:
         self.co[cik]["filings"] = [f for f in self.co[cik]["filings"] if f["accn"] != accn]
+
+    def add_fact(self, cik: int, accn: str, concept: str, val: float, start: str = "2025-01-01", end: str = "2025-12-31", form: str = "10-K",
+                 filed: str = "2026-02-20") -> None:
+        self.co[cik]["facts"].append({"concept": concept, "val": val, "start": start, "end": end, "accn": accn, "form": form, "filed": filed,
+                                      "visible_from": self.clock})
+
+    def serve_statement(self, cik: int, accn: str, page: bytes, short_name: str = "CONSOLIDATED STATEMENTS OF OPERATIONS", page_name: str = "R4.htm") -> None:
+        base = f"https://www.sec.gov/Archives/edgar/data/{cik}/{accn.replace('-', '')}"
+        summary = (f"<FilingSummary><MyReports><Report><ShortName>{short_name}</ShortName><MenuCategory>Statements</MenuCategory>"
+                   f"<HtmlFileName>{page_name}</HtmlFileName></Report></MyReports></FilingSummary>").encode()
+        self.statements[base + "/FilingSummary.xml"] = summary
+        self.statements[base + "/" + page_name] = page
 
     def fail(self, fragment: str, exc: Optional[Exception] = None, times: int = 1, truncate: bool = False) -> None:
         self.faults.append({"fragment": fragment, "exc": exc, "times": times, "truncate": truncate})
@@ -88,6 +101,10 @@ class World:
                 if fault.get("truncate"):
                     return b'{"cik": 1, "filings": {"rec', 200, {}
                 raise fault["exc"] or sec_client.SecError("HTTP 503")
+        if url.startswith("https://www.sec.gov/Archives/edgar/data/"):
+            if url not in self.statements:
+                raise sec_client.SecNotFound("404")
+            return self.statements[url], 200, {"Date": self.clock.strftime("%a, %d %b %Y %H:%M:%S GMT")}
         for cik in self.co:
             if url == sec_client.SUBMISSIONS_URL.format(cik=f"{cik:010d}"):
                 return json.dumps(self._submissions(cik), sort_keys=True).encode(), 200, {"Date": self.clock.strftime("%a, %d %b %Y %H:%M:%S GMT")}

@@ -284,13 +284,28 @@ class LocalDirTarget:
                                                        "evidence_sha256": shas,
                                                        "committed_transactions": len(ledger_summary["committed_transactions"])})
 
-    def advance_verified(self, fence: Fence, now: datetime, checkpoint_version: int, details: Dict[str, Any]) -> Dict[str, Any]:
-        """Move LATEST_VERIFIED to an already published checkpoint. Re-checks the CURRENT lease version at the moment of the write."""
+    def _write_dataset(self, version: int, checkpoint_version: int, dataset_dir: Path) -> None:
+        """Publish the human-readable dataset that belongs to a verified version. Here: a versioned folder written BEFORE the pointer record, so a
+        reader that follows LATEST_VERIFIED never sees a half-written dataset (an unreferenced folder from a crash is harmless garbage)."""
+        destination = self.root / "published" / f"{version:06d}"
+        tmp = self.root / "published" / f".{version:06d}.tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(dataset_dir, tmp)
+        shutil.rmtree(destination, ignore_errors=True)
+        os.replace(tmp, destination)
+
+    def advance_verified(self, fence: Fence, now: datetime, checkpoint_version: int, details: Dict[str, Any],
+                         dataset_dir: Optional[Path] = None) -> Dict[str, Any]:
+        """Move LATEST_VERIFIED to an already published checkpoint (together with its dataset, if given). Re-checks the CURRENT lease version at
+        the moment of the write."""
         with self._locked():
             self._check(fence, now)
             checkpoint_path = self.root / "checkpoints" / f"{checkpoint_version:06d}.json"
             if not checkpoint_path.exists():
                 raise TargetError("LATEST_VERIFIED can only point at a published checkpoint")
+            if dataset_dir is not None:
+                self._write_dataset((self._versions("verified") or [0])[-1] + 1, checkpoint_version, Path(dataset_dir))
             return self._append_version("verified", {"checkpoint_version": checkpoint_version, "lease_version": fence.version,
                                                     "run_id": fence.run_id, "verified_utc": _fmt(now), "details": details})
 

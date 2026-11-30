@@ -43,10 +43,11 @@ MIN_ANNUAL_DAYS, MAX_ANNUAL_DAYS = 350, 380
 
 REVENUE_COMPONENT_CONCEPTS = ("SalesRevenueGoodsNet", "SalesRevenueServicesNet", "HomeBuildingRevenue")
 REVENUE_PRIORITY = tuple(financials.METRICS["revenue"].concepts) + tuple(universe.FALLBACK_REVENUE_CONCEPTS) + tuple(ledger_scope.REVENUE_CANDIDATE_EXTRAS)
+STATEMENT_CODES = ("VERIFIED_FROM_STATEMENT", "RESOLVED_BY_STATEMENT", "DERIVED_FROM_STATEMENT", "STATEMENT_CONFLICT")
 OTHER_METRICS = ("operating_income", "operating_cash_flow", "capex", "diluted_shares")
 
 DATASET_COLUMNS = (["cik", "ticker", "period_start", "period_end", "revenue", "revenue_code", "revenue_source", "revenue_concept",
-                    "revenue_flags", "revenue_detail", "restated", "accepted_utc", "origin"]
+                    "revenue_flags", "revenue_detail", "revenue_evidence_retrieved_utc", "restated", "accepted_utc", "origin"]
                    + [c for m in OTHER_METRICS for c in (m, f"{m}_concept")])
 
 
@@ -162,7 +163,7 @@ def load_company_view(ledger_dir: Path, cik10: str, as_of: AsOf, seed: str, capt
         seen_at = snapshot_time(state.first_seen)
         visible = (accepted is not None and accepted <= as_of.at) if as_of.basis == ACCEPTANCE else seen_at <= as_of.at
         if visible:
-            visible_filings.append(dict(row, _accepted=accepted.strftime("%Y-%m-%dT%H:%M:%SZ") if accepted else ""))
+            visible_filings.append(dict(row, _accepted=accepted.strftime("%Y-%m-%dT%H:%M:%SZ") if accepted else "", _first_seen=state.first_seen))
     # facts
     fact_rows = ledger.read_csv(ledger_v2.company_path(ledger_dir, ledger_v2.FACTS, cik10))
     fact_states = ledger_v2.replay(ledger_v2.FACTS, fact_rows, events.get((cik10, "facts"), []), upto=state_snapshot)
@@ -322,6 +323,19 @@ def latest_annual_filing(view: CompanyView) -> Optional[Dict[str, str]]:
     return max(originals, key=lambda f: (f["_accepted"], f["accession_number"]), default=None)
 
 
+def _statement_origin(view: CompanyView, check: Optional[StatementCheckRow]) -> str:
+    """A statement-sourced figure is OBSERVED only if the pipeline itself saw that filing arrive after the seed and read its statement afterwards. A
+    statement read long after the filing (the seed-era ones) is RECONSTRUCTED: the figure is placed at the filing's acceptance time, but the evidence
+    was collected later, and `revenue_evidence_retrieved_utc` says exactly when. Verification is never back-dated."""
+    if check is None:
+        return "RECONSTRUCTED"
+    filing = next((f for f in view.filings if f["accession_number"] == check.accession), None)
+    if filing is None or filing["_first_seen"] == view.seed_snapshot:
+        return "RECONSTRUCTED"
+    seen = snapshot_time(filing["_first_seen"]).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return "OBSERVED" if check.retrieved_utc >= seen else "RECONSTRUCTED"
+
+
 def build_company(view: CompanyView, ticker: str, policy: FreshnessPolicy, checks: Dict[Tuple[str, str], StatementCheckRow]) -> CompanyAnnual:
     revenue_by_period = annual_values(view, REVENUE_PRIORITY, "USD")
     metric_values = {m: annual_values(view, financials.METRICS[m].concepts, financials.METRICS[m].unit) for m in OTHER_METRICS}
@@ -340,14 +354,15 @@ def build_company(view: CompanyView, ticker: str, policy: FreshnessPolicy, check
         row: Dict[str, Any] = {"cik": view.cik10, "ticker": ticker, "period_start": pv.start.isoformat() if pv else "", "period_end": end.isoformat(),
                                "revenue": "" if result.value is None else f"{result.value:.0f}", "revenue_code": result.code, "revenue_source": result.source,
                                "revenue_concept": result.concept, "revenue_flags": ";".join(result.flags), "revenue_detail": result.detail,
+                               "revenue_evidence_retrieved_utc": check.retrieved_utc if check and result.code in STATEMENT_CODES else "",
                                "restated": "", "accepted_utc": "", "origin": ""}
         origins: Set[str] = set()
         restated = pv.restated if pv else False
         accepted = [pv.accepted] if pv and pv.accepted else []
         if pv:
             origins.add("RECONSTRUCTED" if pv.reconstructed else "OBSERVED")
-        if result.source.startswith("STATEMENT"):
-            origins.add("RECONSTRUCTED")  # a statement read after the fact: placed by the filing's acceptance time, observed later
+        if result.code in STATEMENT_CODES:  # the figure rests (also) on a statement read by us: its collection time counts
+            origins.add(_statement_origin(view, check))
         for m in OTHER_METRICS:
             candidates = metric_values[m].get(end, {})
             pick = next((candidates[c] for c in financials.METRICS[m].concepts if c in candidates), None)

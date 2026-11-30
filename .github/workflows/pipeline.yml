@@ -1,0 +1,86 @@
+# M2 financial-data pipeline (milestone M2.4). Plain-language guide: docs/M2_CLOUD.md
+#
+# SAFE BY DEFAULT.
+#   dry-run  The real SEC is polled and every gate runs, but the data branch is only READ (this job's token cannot write: contents: read) and nothing is
+#            pushed. Use it to test.
+#   publish  Fenced, fast-forward-only writes to the data branch and heartbeats on the status branch. It runs ONLY when ALL of these hold:
+#              * started by hand (workflow_dispatch) with mode = publish,
+#              * on the main branch,
+#              * the repository variable PIPELINE_PUBLISH_ENABLED is exactly "true" (it does not exist until the owner creates it).
+#
+# NO SCHEDULE IS ACTIVE. To start daily production runs the owner uncomments the `schedule:` block below AND sets the variable; see docs/M2_CLOUD.md.
+#
+# Secrets: SEC_USER_AGENT (repository secret, your contact for the SEC). The git token is the workflow's own short-lived GITHUB_TOKEN (never stored anywhere).
+name: M2 pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run (nothing is written) or publish (needs PIPELINE_PUBLISH_ENABLED = true)"
+        type: choice
+        options: [dry-run, publish]
+        default: dry-run
+  # schedule:
+  #   - cron: "41 6 * * *"   # daily 06:41 UTC; an odd minute because GitHub delays runs at the start of each hour. Production: see docs/M2_CLOUD.md.
+
+# No permissions by default: every job states exactly what it needs.
+permissions: {}
+
+# One run at a time, never cancelled half-way (a cancelled publish would leave a lease to expire). The data branch's own lease is the real lock.
+concurrency:
+  group: m2-pipeline
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'dry-run' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read   # reads the data branch; the server itself refuses any write with this token
+    steps:
+      - name: Check out the source (main, exact commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the pinned dependencies (hash-verified)
+        run: python -m pip install --disable-pip-version-check --require-hashes --no-deps -r requirements-pipeline.txt
+
+      - name: Dry run (reads the data branch, polls the SEC, runs every gate, writes nothing)
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          PIPELINE_GIT_TOKEN: ${{ github.token }}
+        run: python scripts/pipeline_cloud.py run --mode dry-run --expect-commit "$GITHUB_SHA"
+
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && github.ref == 'refs/heads/main' && vars.PIPELINE_PUBLISH_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write  # pushes to the data and status branches (fast-forward only); nothing else is granted
+    steps:
+      - name: Check out the source (main, exact commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false  # the checkout keeps no token; the pipeline hands one to git for single commands only
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the pinned dependencies (hash-verified)
+        run: python -m pip install --disable-pip-version-check --require-hashes --no-deps -r requirements-pipeline.txt
+
+      - name: Publish run (fenced lease, fast-forward-only pushes, heartbeats)
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          PIPELINE_GIT_TOKEN: ${{ github.token }}
+        run: python scripts/pipeline_cloud.py run --mode publish --expect-commit "$GITHUB_SHA"
