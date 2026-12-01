@@ -14,7 +14,7 @@ all 100 companies, on the data branch) contain EVERY concept, so the metric set 
 | D2 | How the ledger scope grows (a **material change**: the ledger refuses to mix scopes) | A new scope id (`m3-scope-1`) seeded OFFLINE from the stored company-facts evidence into a NEW ledger folder; the M2 ledger and its history stay untouched. New-concept facts are first seen at that snapshot and are therefore labelled RECONSTRUCTED, as the M2 seed was. Zero SEC requests. |
 | D3 | Q4 rule | Q4 = fiscal year minus the three discrete quarters, only when all are present and consistent; always labelled DERIVED with its lines listed (same traceability as derived revenue). |
 | D4 | TTM rule | Sum of four consecutive discrete quarters, none missing or conflicting; otherwise empty with a reason code; never interpolated. |
-| D5 | Quarterly freshness (policy FP-2) | Latest quarter's period end within 135 days of the as-of date; a 10-Q accepted more than 14 days ago must already be reflected. Configurable like FP-1. |
+| D5 | Quarterly freshness (policy FP-2) | **Superseded by `docs/M3_METHODOLOGY.md` §6:** based on the days since the latest periodic filing's ACCEPTANCE (limit 150) plus a 14-day lag rule; the first draft (135 days from the quarter end) was wrong around the 10-K. Configurable like FP-1. |
 
 ## Stages (each ends with tests, an independent check and a local commit; the standing autonomy rules apply between stages)
 
