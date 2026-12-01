@@ -76,11 +76,16 @@ class RunContext:
     policy: QuarantinePolicy = field(default_factory=QuarantinePolicy.none)
     prov: Optional[provenance.Provenance] = None
     quality_check: Optional[Callable[["RunContext"], List[Tuple[int, str]]]] = None  # M2.3: (cik, reason_code) for data that is unreliable
+    scope: Optional[ledger_scope.Scope] = None     # M3.4: which concepts the ledger records; None = the M2 scope (the cloud ledger's)
     freshness_policy_path: Optional[Path] = None   # M2.4: when set, statement verification, the freshness gate and the published dataset are ON
     expect_commit: Optional[str] = None            # M2.4: the source version this run MUST be running (the workflow's commit)
     require_clean_source: bool = False             # M2.4: refuse to publish from a modified source tree
     state: Any = None
     log: Callable[[str], None] = lambda s: None
+
+
+def scope_of(ctx: "RunContext") -> ledger_scope.Scope:
+    return ctx.scope or ledger_scope.M2
 
 
 @dataclass
@@ -157,7 +162,7 @@ def capture_company(ctx: RunContext, member: active_universe.Member, snapshot_id
             raise CaptureError(f"older filing-list page {page['name']} unavailable ({result.outcome})")
         page_rows.append(capture_collector.manifest.latest(sec_client.SUBMISSIONS_FILE_URL.format(name=page["name"])))
     pages = [json.loads(ledger.read_blob(ctx.evidence_dir, r["sha256"])) for r in page_rows]
-    observed = {"facts": ledger_scope.extract_fact_rows(facts), "filings": ledger_scope.extract_filing_rows(main, pages)}
+    observed = {"facts": scope_of(ctx).extract_fact_rows(facts), "filings": ledger_scope.extract_filing_rows(main, pages)}
     events_all = ledger_v2.load_events(ctx.ledger_dir)
     capture = {"snapshot_id": snapshot_id, "ticker": member.primary_ticker, "cik": cik10, "companyfacts_sha256": facts_row["sha256"],
                "submissions_sha256": sub_row["sha256"], "submission_pages_sha256": ";".join(r["sha256"] for r in page_rows)}
@@ -293,11 +298,11 @@ def process_company(ctx: RunContext, member: active_universe.Member, snapshot_id
 # ---------------------------------------------------------------------------------------------------------------
 def verify_ledger_state(ctx: RunContext, deep: bool = True) -> List[str]:
     ledger_dir = ctx.ledger_dir
-    result = ledger_v2.verify_ledger(ledger_dir, ctx.evidence_dir, deep=deep, extractors=(ledger_scope.extract_fact_rows, ledger_scope.extract_filing_rows))
+    result = ledger_v2.verify_ledger(ledger_dir, ctx.evidence_dir, deep=deep, extractors=(scope_of(ctx).extract_fact_rows, ledger_scope.extract_filing_rows))
     problems = list(result["problems"]) + [f"history: {p}" for p in J.verify_history(ledger_dir)]
     problems += [f"open journal transaction {e['txn_id']}" for e in J.open_transactions(ledger_dir)]
     scope_path = ledger_dir / ledger_seed.SCOPE_FILE
-    if not scope_path.exists() or json.loads(scope_path.read_text(encoding="utf-8")).get("scope_sha256") != ledger_scope.scope_sha256():
+    if not scope_path.exists() or json.loads(scope_path.read_text(encoding="utf-8")).get("scope_sha256") != scope_of(ctx).sha256():
         problems.append("ledger scope file missing or different from the current scope")
     captured = {int(c["cik"]) for c in ledger.read_csv(ledger_dir / "captures.csv")}
     if captured != set(ctx.universe.ciks):
@@ -414,12 +419,13 @@ def finalise_interrupted_snapshots(ctx: RunContext) -> List[str]:
 
 
 def _ensure_ledger(ctx: RunContext, started: datetime) -> None:
+    scope = scope_of(ctx)
     ledger_v2.ensure_format(ctx.ledger_dir, started)
     scope_path = ctx.ledger_dir / ledger_seed.SCOPE_FILE
     if not scope_path.exists():
-        J.durable_write_bytes(scope_path, json.dumps(dict(ledger_scope.scope_description(), scope_sha256=ledger_scope.scope_sha256()), indent=1,
+        J.durable_write_bytes(scope_path, json.dumps(dict(scope.description(), scope_sha256=scope.sha256()), indent=1,
                                                      sort_keys=True).encode("utf-8"), "scope")
-    elif json.loads(scope_path.read_text(encoding="utf-8")).get("scope_sha256") != ledger_scope.scope_sha256():
+    elif json.loads(scope_path.read_text(encoding="utf-8")).get("scope_sha256") != scope.sha256():
         raise PipelineAbort("this ledger was written under a different scope; refusing to mix scopes")
 
 

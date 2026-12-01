@@ -20,6 +20,7 @@ lower-confidence fallback.
 
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -45,23 +46,53 @@ def ledger_concepts() -> Dict[str, List[str]]:
     return {"us-gaap": sorted(us_gaap), "dei": ["EntityPublicFloat", "EntityCommonStockSharesOutstanding"]}
 
 
+@dataclass(frozen=True)
+class Scope:
+    """Which concepts a ledger records. The M2 scope is the default everywhere (the cloud ledger is written under it); a wider scope is a DIFFERENT scope id
+    with its own fingerprint, and a ledger folder refuses to mix scopes. A scope is a value, not a global, so two scopes can coexist."""
+    scope_id: str
+    extra_us_gaap: Tuple[str, ...] = ()
+    extra_dei: Tuple[str, ...] = ()
+
+    def concepts(self) -> Dict[str, List[str]]:
+        base = ledger_concepts()
+        # the M2 lists keep their exact order (it is part of the recorded fingerprint); extras are appended in sorted order
+        return {"us-gaap": sorted(set(base["us-gaap"]) | set(self.extra_us_gaap)),
+                "dei": base["dei"] + sorted(set(self.extra_dei) - set(base["dei"]))}
+
+    def description(self) -> Dict[str, Any]:
+        return {"scope_id": self.scope_id, "concepts": self.concepts(), "periodic_form_prefixes": list(PERIODIC_PREFIXES), "notice_forms": list(NOTICE_FORMS)}
+
+    def sha256(self) -> str:
+        return hashlib.sha256(json.dumps(self.description(), sort_keys=True).encode("utf-8")).hexdigest()
+
+    def extract_fact_rows(self, companyfacts: Dict[str, Any]) -> List[Dict[str, str]]:
+        return extract_fact_rows(companyfacts, self)
+
+    @staticmethod
+    def extract_filing_rows(main: Dict[str, Any], pages: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+        return extract_filing_rows(main, pages)
+
+
+M2 = Scope(SCOPE_ID)  # the scope the cloud ledger is written under (its fingerprint is recorded in every checkpoint and dataset manifest)
+
+
 def in_scope_form(form: str) -> bool:
     return form.startswith(PERIODIC_PREFIXES) or form in NOTICE_FORMS
 
 
-def scope_description() -> Dict[str, Any]:
-    return {"scope_id": SCOPE_ID, "concepts": ledger_concepts(), "periodic_form_prefixes": list(PERIODIC_PREFIXES),
-            "notice_forms": list(NOTICE_FORMS)}
+def scope_description(scope: Optional["Scope"] = None) -> Dict[str, Any]:
+    return (scope or M2).description()
 
 
-def scope_sha256() -> str:
-    return hashlib.sha256(json.dumps(scope_description(), sort_keys=True).encode("utf-8")).hexdigest()
+def scope_sha256(scope: Optional["Scope"] = None) -> str:
+    return (scope or M2).sha256()
 
 
-def extract_fact_rows(companyfacts: Dict[str, Any]) -> List[Dict[str, str]]:
-    """Every version of every fact for the scope's concepts, as flat string rows (one row per distinct key)."""
+def extract_fact_rows(companyfacts: Dict[str, Any], scope: Optional["Scope"] = None) -> List[Dict[str, str]]:
+    """Every version of every fact for the scope's concepts (default: the M2 scope), as flat string rows (one row per distinct key)."""
     rows: Dict[Tuple[str, ...], Dict[str, str]] = {}
-    for taxonomy, concepts in ledger_concepts().items():
+    for taxonomy, concepts in (scope or M2).concepts().items():
         for concept in concepts:
             node = companyfacts.get("facts", {}).get(taxonomy, {}).get(concept)
             if not node:

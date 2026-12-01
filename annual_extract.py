@@ -108,7 +108,7 @@ def assert_not_future(as_of: AsOf, now: datetime, slack_minutes: int = 2) -> Non
 class VisibleFact:
     concept: str
     unit: str
-    start: date
+    start: Optional[date]   # None for an instant (a balance-sheet fact); only when the view was asked to keep instants
     end: date
     val: float
     accn: str
@@ -140,7 +140,8 @@ def _capture_ids(captures: List[Dict[str, str]], cik10: str) -> List[str]:
 
 
 def load_company_view(ledger_dir: Path, cik10: str, as_of: AsOf, seed: str, captures: List[Dict[str, str]],
-                      events: Dict[Tuple[str, str], List[Dict[str, str]]]) -> CompanyView:
+                      events: Dict[Tuple[str, str], List[Dict[str, str]]], taxonomies: Tuple[str, ...] = ("us-gaap",),
+                      include_instants: bool = False) -> CompanyView:
     ledger_dir = Path(ledger_dir)
     caps = _capture_ids(captures, cik10)
     seen = [s for s in caps if snapshot_time(s) <= as_of.at]
@@ -171,7 +172,7 @@ def load_company_view(ledger_dir: Path, cik10: str, as_of: AsOf, seed: str, capt
     excluded = 0
     for row in fact_rows:
         state = fact_states.get(row["version_id"])
-        if state is None or state.status != "active" or row["taxonomy"] != "us-gaap":
+        if state is None or state.status != "active" or row["taxonomy"] not in taxonomies:
             continue
         reconstructed = state.first_seen == seed
         accepted = accepted_by_accn.get(row["accn"])
@@ -189,7 +190,7 @@ def load_company_view(ledger_dir: Path, cik10: str, as_of: AsOf, seed: str, capt
             val = float(row["val"])
         except ValueError:
             continue
-        if start is None or end is None:
+        if end is None or (start is None and not include_instants):
             continue
         facts.append(VisibleFact(row["concept"], row["unit"], start, end, val, row["accn"], row["form"], row["filed"], accepted,
                                  state.first_seen, reconstructed))
@@ -216,7 +217,7 @@ def annual_values(view: CompanyView, concepts: Iterable[str], unit: str) -> Dict
     wanted = set(concepts)
     grouped: Dict[Tuple[date, str], List[VisibleFact]] = {}
     for f in view.facts:
-        if f.concept not in wanted or f.unit != unit or not f.form.startswith("10-K"):
+        if f.concept not in wanted or f.unit != unit or not f.form.startswith("10-K") or f.start is None:
             continue
         if not MIN_ANNUAL_DAYS <= (f.end - f.start).days <= MAX_ANNUAL_DAYS:
             continue

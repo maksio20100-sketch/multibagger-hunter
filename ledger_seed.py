@@ -95,13 +95,13 @@ def _source_row(snapshot_id: str, ticker: str, cik10: str, kind: str, manifest_r
 
 
 def capture_company(ledger_dir: Path, evidence_dir: Path, snapshot_id: str, item: CompanyEvidence,
-                    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> Dict[str, Any]:
+                    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc), scope: Optional[ledger_scope.Scope] = None) -> Dict[str, Any]:
     """One company, one journalled transaction. Returns the capture row."""
     member, cik10 = item.member, item.member.cik10
     main_bytes = ledger.read_blob(evidence_dir, item.submissions["sha256"])
     facts_bytes = ledger.read_blob(evidence_dir, item.companyfacts["sha256"])
     page_bytes = [ledger.read_blob(evidence_dir, r["sha256"]) for r in item.pages]
-    observed = {"facts": ledger_scope.extract_fact_rows(json.loads(facts_bytes)),
+    observed = {"facts": (scope or ledger_scope.M2).extract_fact_rows(json.loads(facts_bytes)),
                 "filings": ledger_scope.extract_filing_rows(json.loads(main_bytes), [json.loads(b) for b in page_bytes])}
     capture = {"snapshot_id": snapshot_id, "ticker": member.primary_ticker, "cik": cik10,
                "companyfacts_sha256": item.companyfacts["sha256"], "submissions_sha256": item.submissions["sha256"],
@@ -133,8 +133,10 @@ def existing_seed_id(ledger_dir: Path) -> Optional[str]:
 def seed_ledger(universe: ActiveUniverse, evidence: List[CompanyEvidence], ledger_dir: Path, evidence_dir: Path,
                 prov: Optional[provenance.Provenance] = None, snapshot_id: Optional[str] = None,
                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-                progress: Callable[[str], None] = lambda s: None) -> Dict[str, Any]:
-    """Seed (or resume seeding) the ledger from stored evidence. Idempotent: a finished seed is never repeated."""
+                progress: Callable[[str], None] = lambda s: None, scope: Optional[ledger_scope.Scope] = None,
+                what_this_is: Optional[str] = None) -> Dict[str, Any]:
+    """Seed (or resume seeding) the ledger from stored evidence. Idempotent: a finished seed is never repeated. `scope` defaults to the M2 scope."""
+    scope = scope or ledger_scope.M2
     ledger_dir = Path(ledger_dir)
     prov = prov or provenance.Provenance()
     if (ledger_dir / "snapshots.csv").exists() and ledger.read_csv(ledger_dir / "snapshots.csv") and not existing_seed_id(ledger_dir):
@@ -146,16 +148,16 @@ def seed_ledger(universe: ActiveUniverse, evidence: List[CompanyEvidence], ledge
         ledger_v2.ensure_format(ledger_dir, started)
         scope_path = ledger_dir / SCOPE_FILE
         if not scope_path.exists():
-            J.durable_write_bytes(scope_path, json.dumps(dict(ledger_scope.scope_description(), scope_sha256=ledger_scope.scope_sha256()),
+            J.durable_write_bytes(scope_path, json.dumps(dict(scope.description(), scope_sha256=scope.sha256()),
                                                          indent=1, sort_keys=True).encode("utf-8"), "scope")
-        elif json.loads(scope_path.read_text(encoding="utf-8")).get("scope_sha256") != ledger_scope.scope_sha256():
+        elif json.loads(scope_path.read_text(encoding="utf-8")).get("scope_sha256") != scope.sha256():
             raise SeedError("this ledger folder was started under a different scope; refusing to mix scopes")
         captured, skipped, totals = 0, 0, {"facts": 0, "filings": 0}
         for index, item in enumerate(evidence, start=1):
             if J.is_committed(ledger_dir, f"{snapshot_id}-CIK{item.member.cik10}"):
                 skipped += 1
                 continue
-            capture = capture_company(ledger_dir, evidence_dir, snapshot_id, item, now=now)
+            capture = capture_company(ledger_dir, evidence_dir, snapshot_id, item, now=now, scope=scope)
             captured += 1
             totals["facts"] += int(capture["facts_added"])
             totals["filings"] += int(capture["filings_added"])
@@ -177,8 +179,8 @@ def seed_ledger(universe: ActiveUniverse, evidence: List[CompanyEvidence], ledge
         record = {"snapshot_id": snapshot_id, "universe": {"id": universe.universe_id, "revision": universe.revision,
                                                            "fingerprint": universe.fingerprint, "companies": len(universe.members),
                                                            "basis": universe.basis},
-                  "scope_sha256": ledger_scope.scope_sha256(), "evidence_retrieved_between_utc": [retrieved[0], retrieved[-1]],
-                  "what_this_is": ("an OBSERVATION of 2026-11-28 recorded from stored M1 evidence (each download's own retrieval time is in "
+                  "scope_id": scope.scope_id, "scope_sha256": scope.sha256(), "evidence_retrieved_between_utc": [retrieved[0], retrieved[-1]],
+                  "what_this_is": what_this_is or ("an OBSERVATION of 2026-11-28 recorded from stored M1 evidence (each download's own retrieval time is in "
                                    "sources.csv); every fact's first_seen_snapshot is this seed. Earlier history is RECONSTRUCTED from "
                                    "that single observation using filing acceptance times; it is not verified point-in-time data."),
                   "recovered_before_seeding": recovered}
@@ -188,18 +190,19 @@ def seed_ledger(universe: ActiveUniverse, evidence: List[CompanyEvidence], ledge
 
 
 # ---------------------------------------------------------------------------------------------------------------
-def verify_seed(universe: ActiveUniverse, ledger_dir: Path, evidence_dir: Path, deep: bool = True) -> Dict[str, Any]:
+def verify_seed(universe: ActiveUniverse, ledger_dir: Path, evidence_dir: Path, deep: bool = True, scope: Optional[ledger_scope.Scope] = None) -> Dict[str, Any]:
     """Everything that can be checked about a seeded ledger: v2 consistency, the deep re-read of the raw evidence under the M2 scope,
     the transaction history chain, closed journals, scope, and exact coverage of the active universe."""
     ledger_dir = Path(ledger_dir)
+    scope = scope or ledger_scope.M2
     result = ledger_v2.verify_ledger(ledger_dir, evidence_dir, deep=deep,
-                                     extractors=(ledger_scope.extract_fact_rows, ledger_scope.extract_filing_rows))
+                                     extractors=(scope.extract_fact_rows, ledger_scope.extract_filing_rows))
     problems = list(result["problems"])
     problems += [f"history: {p}" for p in J.verify_history(ledger_dir)]
     for entry in J.open_transactions(ledger_dir):
         problems.append(f"open journal transaction {entry['txn_id']}")
     scope_path = ledger_dir / SCOPE_FILE
-    if not scope_path.exists() or json.loads(scope_path.read_text(encoding="utf-8")).get("scope_sha256") != ledger_scope.scope_sha256():
+    if not scope_path.exists() or json.loads(scope_path.read_text(encoding="utf-8")).get("scope_sha256") != scope.sha256():
         problems.append("ledger scope file missing or different from the current scope")
     captured = sorted({int(c["cik"]) for c in ledger.read_csv(ledger_dir / "captures.csv")})
     if captured != universe.ciks:
