@@ -283,3 +283,74 @@ def test_the_branch_never_contains_credentials_or_main_only_files(tmp_path, monk
     dump = subprocess.run(["git", "--git-dir", cloud.remote, "grep", "-I", "-l", "ghs_SECRET", "data"], capture_output=True, text=True)
     assert dump.stdout == ""
     assert not any(t in ("app.py", "financials.py") or t.startswith(".streamlit") for t in cloud.tree())
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# M3: the quarterly dataset, its gate and its statement verification (opt-in; the cloud ledger stays M2 until an approved cutover)
+# ---------------------------------------------------------------------------------------------------------------
+QPOLICY = {"policy_id": "FP-2", "required_metrics": ["revenue"], "max_filing_gap_days": 150, "lag_grace_days": 14}
+
+
+def with_quarters(cloud, flag_latest=False):
+    """three 10-Qs of the open year for every company (recent by the fake clock); optionally make company 0's newest revenue a rule pick that needs a statement"""
+    w = cloud.env.world
+    for cik in cloud.env.ciks:
+        for slot, (start, end, filed) in enumerate((("2026-01-01", "2026-03-31", "2026-05-05"), ("2026-04-01", "2026-06-30", "2026-08-05"),
+                                                    ("2026-07-01", "2026-09-30", "2026-11-05")), 1):
+            w.add_filing(cik, f"Q{slot}-{cik}", form="10-Q", filed=filed, report=end, accepted=f"{filed}T12:00:00.000Z", facts=[(200 + slot, start, end)])
+    cloud.qpolicy = cloud.tmp / "quarterly_policy.json"
+    cloud.qpolicy.write_text(json.dumps(QPOLICY))
+    cik = cloud.env.ciks[0]
+    if flag_latest:
+        w.add_fact(cik, f"Q3-{cik}", "RevenueFromContractWithCustomerExcludingAssessedTax", 100.0, "2026-07-01", "2026-09-30", form="10-Q", filed="2026-11-05")
+        from test_statement_check import r_page_groups
+        page = r_page_groups([("us-gaap_Revenues", "Total revenues", ["203", "190"])], [("3 Months Ended", ["Sep. 30, 2026", "Sep. 30, 2025"])], title="STATEMENTS - USD ($)")
+        w.serve_statement(cik, f"Q3-{cik}", page, short_name="CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS")
+    return cik
+
+
+def test_the_quarterly_dataset_is_published_beside_the_annual_one_in_the_verified_commit(tmp_path):
+    cloud = Cloud(tmp_path)
+    with_quarters(cloud)
+    r = cloud.run(quarterly_policy_path=cloud.qpolicy)
+    assert r.gate_passed, r.gate_reasons
+    tree = cloud.tree()
+    assert {f"data/quarterly_engineering_v1/{n}" for n in ("quarterly.csv", "ttm.csv", "freshness.csv", "calendar.csv", "issues.csv", "MANIFEST.json", "README.md")} <= set(tree)
+    assert "data/annual_engineering_v1/annual.csv" in tree and not any(t.startswith("data/annual_engineering_v1/quarterly") for t in tree)    # separate folders
+    details = cloud.verified()["details"]["dataset"]
+    assert "quarterly/quarterly.csv" in details and "annual.csv" in details
+    manifest = json.loads(cloud.show("data/quarterly_engineering_v1/MANIFEST.json"))
+    assert manifest["currentness_counts"] == {"CURRENT": 3} and manifest["inputs"]["scope_id"] == "m2-scope-1"
+    again = cloud.run(quarterly_policy_path=cloud.qpolicy)                                # nothing changed: nothing republished
+    assert again.gate_passed and cloud.verified()["version"] == 1
+
+
+def test_a_quarterly_freshness_issue_blocks_the_pointer_and_only_a_documented_quarantine_accepts_it(tmp_path):
+    import pipeline_state as PS
+    cloud = Cloud(tmp_path)
+    cloud.qpolicy = tmp_path / "quarterly_policy.json"
+    cloud.qpolicy.write_text(json.dumps(QPOLICY))                                          # the default fake world: the only filings are old (a 10-K from February)
+    r = cloud.run(quarterly_policy_path=cloud.qpolicy, freshness_policy_path=None)
+    assert not r.gate_passed and any("STALE_FILINGS" in x for x in r.gate_reasons)
+    assert cloud.verified() is None and not any(t.startswith("data/quarterly_engineering_v1/") for t in cloud.tree())
+    entries = tuple({"policy_id": f"QP-{i}", "reason_codes": ["STALE_FILINGS", "FILING_OVERDUE"], "cik": cik, "rationale": "documented", "review_by": "2030-01-01"} for i, cik in enumerate(cloud.env.ciks))
+    ok = cloud.run(quarterly_policy_path=cloud.qpolicy, freshness_policy_path=None, policy=PS.QuarantinePolicy(entries))
+    assert ok.gate_passed and "data/quarterly_engineering_v1/freshness.csv" in cloud.tree()
+    assert "STALE" in cloud.show("data/quarterly_engineering_v1/freshness.csv")            # accepted, but never labelled current
+
+
+def test_a_flagged_newest_10q_is_verified_automatically_and_its_statement_evidence_is_published_first(tmp_path):
+    cloud = Cloud(tmp_path)
+    cik = with_quarters(cloud, flag_latest=True)
+    r = cloud.run(quarterly_policy_path=cloud.qpolicy)
+    assert r.gate_passed, r.gate_reasons
+    assert r.requests == 3 * 2 + 2                                                          # polls + company facts, plus the two statement requests
+    fresh = GT.GitTarget(tmp_path / "audit", cloud.remote, "data")
+    state = fresh.root / "trees" / fresh.latest_checkpoint()["state_tree_sha256"]
+    checks = list(csv.DictReader((state / "statement_checks_quarterly.csv").open()))
+    assert len(checks) == 1 and checks[0]["form"] == "10-Q" and checks[0]["status"] == "STATEMENT_ROW" and checks[0]["period_end"] == "2026-09-30"
+    assert fresh.verify_remote_evidence([checks[0]["page_sha256"], checks[0]["summary_sha256"]]) == []
+    rows = [x for x in csv.DictReader(cloud.show("data/quarterly_engineering_v1/quarterly.csv").splitlines())
+            if x["cik"] == f"{cik:010d}" and x["metric"] == "revenue" and x["fiscal_year"] == "2026" and x["fiscal_quarter"] == "3"]
+    assert len(rows) == 1 and rows[0]["check"] == "STATEMENT_AGREES"
+    assert cloud.run(quarterly_policy_path=cloud.qpolicy).requests == 3                      # the answer is on file

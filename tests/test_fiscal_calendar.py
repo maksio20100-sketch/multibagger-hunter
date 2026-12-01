@@ -130,3 +130,14 @@ def test_the_sec_fiscal_labels_play_no_part():
     import inspect
     source = inspect.getsource(FC)
     assert "entry.get(\"fp\")" not in source and ".fp" not in source.replace("fp` labels", "")
+
+
+def test_the_length_window_still_rejects_a_fact_whose_dates_fit_a_malformed_calendar():
+    """Identity needs the calendar AND a plausible length. A hand-made calendar whose quarter ends are far from where a quarter would end shows the window doing its job."""
+    year = FC.FiscalYear(date(2024, 1, 1), date(2024, 12, 31), True, {1: date(2024, 5, 10), 2: date(2024, 8, 18), 3: date(2024, 11, 20)})     # Q1 ends after 130 days
+    c = FC.Calendar("0000000001", [year], [])
+    assert c.classify(date(2024, 1, 1), date(2024, 5, 10)) is None                          # aligned with the calendar, but 130 days is not a quarter
+    assert c.classify(date(2024, 1, 1), date(2024, 8, 18)) is None                          # 230 days is not a half-year (161-203)
+    assert c.classify(date(2024, 1, 1), date(2024, 11, 20)) is None                         # 324 days is not nine months (245-294)
+    ok = FC.Calendar("0000000001", [FC.FiscalYear(date(2024, 1, 1), date(2024, 12, 31), True, {1: date(2024, 3, 31), 2: date(2024, 6, 30), 3: date(2024, 9, 30)})], [])
+    assert ok.classify(date(2024, 1, 1), date(2024, 3, 31)).shape == "Q" and ok.classify(date(2024, 1, 1), date(2024, 6, 30)).shape == "H1" and ok.classify(date(2024, 1, 1), date(2024, 9, 30)).shape == "M9"

@@ -1,4 +1,4 @@
-# M3 plan: quarterly financial data (proposal; nothing here is started)
+# M3 plan: quarterly financial data (approved with refinements; implemented locally: see docs/M3_STATUS.md)
 
 **Goal.** A point-in-time, verified, published QUARTERLY dataset for the 100 engineering-universe companies, built on the same ledger, pipeline, gates and publication as M2: discrete quarters
 (including a derived Q4), trailing twelve months (TTM), and the balance-sheet items later stages will need. **Not in M3:** prices, valuation, scoring or ranking, new data sources, the production app.

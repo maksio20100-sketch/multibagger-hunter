@@ -37,6 +37,8 @@ import ledger_seed
 import ledger_v2
 import provenance
 import publish_target as PT
+import quarterly_dataset as QD
+import quarterly_freshness as QF
 import sec_client
 import sec_fetch
 from pipeline_state import (FACTS_MISSING, FAILED, FRESH, PENDING_FACTS, CompanyState, PipelineConfig, QuarantinePolicy, StateStore, blocking_problems,
@@ -77,6 +79,7 @@ class RunContext:
     prov: Optional[provenance.Provenance] = None
     quality_check: Optional[Callable[["RunContext"], List[Tuple[int, str]]]] = None  # M2.3: (cik, reason_code) for data that is unreliable
     scope: Optional[ledger_scope.Scope] = None     # M3.4: which concepts the ledger records; None = the M2 scope (the cloud ledger's)
+    quarterly_policy_path: Optional[Path] = None   # M3: when set, the quarterly dataset, its freshness gate and its statement verification are ON (off by default: the cloud ledger is M2)
     freshness_policy_path: Optional[Path] = None   # M2.4: when set, statement verification, the freshness gate and the published dataset are ON
     expect_commit: Optional[str] = None            # M2.4: the source version this run MUST be running (the workflow's commit)
     require_clean_source: bool = False             # M2.4: refuse to publish from a modified source tree
@@ -314,11 +317,17 @@ def statement_checks_path(ctx: RunContext) -> Path:
     return Path(ctx.state_dir) / "statement_checks.csv"
 
 
+def quarterly_checks_path(ctx: RunContext) -> Path:
+    return Path(ctx.state_dir) / "statement_checks_quarterly.csv"
+
+
 def quality_problems(ctx: RunContext) -> List[Tuple[int, str]]:
-    """(cik, reason code) for every company whose required data is stale/missing/ambiguous: the freshness policy plus any extra hook."""
+    """(cik, reason code) for every company whose required data is stale/missing/ambiguous: the freshness policies plus any extra hook."""
     problems: List[Tuple[int, str]] = []
     if ctx.freshness_policy_path:
         problems += AD.make_quality_check(ctx.freshness_policy_path, statement_checks_path(ctx))(ctx)
+    if ctx.quarterly_policy_path:
+        problems += QD.make_quarterly_quality_check(ctx.quarterly_policy_path, checks_path=quarterly_checks_path(ctx))(ctx)
     if ctx.quality_check:
         problems += ctx.quality_check(ctx)
     return problems
@@ -364,9 +373,12 @@ def referenced_evidence(ctx: RunContext, poll_manifest: sec_fetch.Manifest) -> S
     statement_manifest = Path(ctx.state_dir) / "statement_manifest.csv"   # income-statement pages and filing summaries (M2.3/M2.4)
     if statement_manifest.exists():
         shas |= {r["sha256"] for r in ledger.read_csv(statement_manifest) if r["outcome"] == sec_fetch.OK}
-    if statement_checks_path(ctx).exists():
-        for r in ledger.read_csv(statement_checks_path(ctx)):
-            shas |= {r["page_sha256"], r["summary_sha256"]}
+    for manifest_name, checks in (("statement_manifest_quarterly.csv", quarterly_checks_path(ctx)), ("", statement_checks_path(ctx))):
+        if manifest_name and (Path(ctx.state_dir) / manifest_name).exists():
+            shas |= {r["sha256"] for r in ledger.read_csv(Path(ctx.state_dir) / manifest_name) if r["outcome"] == sec_fetch.OK}
+        if checks.exists():
+            for r in ledger.read_csv(checks):
+                shas |= {r["page_sha256"], r["summary_sha256"]}
     return {s for s in shas if s}
 
 
@@ -472,11 +484,22 @@ def _prepare_local_state(ctx: RunContext) -> str:
 def _build_dataset(ctx: RunContext, out_dir: Path) -> Tuple[Path, Dict[str, str]]:
     """The annual dataset for the verified ledger, built into `out_dir`, with its statement evidence tables. The fingerprint (annual rows and issues) is
     what decides whether the published dataset changed."""
-    AD.build_dataset(ctx.ledger_dir, ctx.universe.members, AE.AsOf(ctx.now()), ctx.freshness_policy_path, statement_checks_path(ctx), out_dir, ctx.prov)
-    for name in ("statement_checks.csv", "statement_manifest.csv"):
-        if (Path(ctx.state_dir) / name).exists():
-            shutil.copyfile(Path(ctx.state_dir) / name, out_dir / name)
-    return out_dir, {name: AD.file_sha256(out_dir / name) for name in ("annual.csv", "issues.csv")}
+    fingerprint: Dict[str, str] = {}
+    if ctx.freshness_policy_path:
+        AD.build_dataset(ctx.ledger_dir, ctx.universe.members, AE.AsOf(ctx.now()), ctx.freshness_policy_path, statement_checks_path(ctx), out_dir, ctx.prov)
+        for name in ("statement_checks.csv", "statement_manifest.csv"):
+            if (Path(ctx.state_dir) / name).exists():
+                shutil.copyfile(Path(ctx.state_dir) / name, out_dir / name)
+        fingerprint.update({name: AD.file_sha256(out_dir / name) for name in ("annual.csv", "issues.csv")})
+    if ctx.quarterly_policy_path:                      # published beside the annual dataset, in the same verified commit (as data/quarterly_engineering_v1)
+        qdir = out_dir / "quarterly"
+        QD.build_quarterly_dataset(ctx.ledger_dir, ctx.universe.members, AE.AsOf(ctx.now()), ctx.quarterly_policy_path, qdir, ctx.prov,
+                                   statement_checks_path=quarterly_checks_path(ctx))
+        for name in ("statement_checks_quarterly.csv", "statement_manifest_quarterly.csv"):
+            if (Path(ctx.state_dir) / name).exists():
+                shutil.copyfile(Path(ctx.state_dir) / name, qdir / name)
+        fingerprint.update({f"quarterly/{name}": AD.file_sha256(qdir / name) for name in ("quarterly.csv", "ttm.csv", "issues.csv")})
+    return out_dir, fingerprint
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -540,14 +563,21 @@ def run_pipeline(ctx: RunContext) -> RunResult:
                 result.outcome, result.detail = BLOCKED, str(exc)[:200]
             except sec_fetch.BudgetExceeded as exc:
                 result.outcome, result.detail = PARTIAL, str(exc)[:200]
-            if ctx.freshness_policy_path and result.outcome != BLOCKED:  # income-statement verification of newly flagged reports (at most 2 requests each)
+            if (ctx.freshness_policy_path or ctx.quarterly_policy_path) and result.outcome != BLOCKED:  # income-statement verification of newly flagged reports (at most 2 requests each)
                 try:
-                    stmt = sec_fetch.Collector(sec_fetch.Manifest(Path(ctx.state_dir) / "statement_manifest.csv", FETCH_COLUMNS, "run_context"), ctx.evidence_dir,
-                                               ctx.run_id, fetch=counted, now=ctx.now, min_interval=ctx.config.min_interval)
                     failures: List[str] = []
-                    added = AD.run_statement_checks(ctx.ledger_dir, ctx.universe.members, AE.AsOf(ctx.now()), AE.FreshnessPolicy.load(ctx.freshness_policy_path),
-                                                    statement_checks_path(ctx), stmt, ctx.run_id, ctx.now, failures)
-                    ctx.log(f"statement checks: {len(added)} filings checked, {len(failures)} failed and will be retried")
+                    if ctx.freshness_policy_path:
+                        stmt = sec_fetch.Collector(sec_fetch.Manifest(Path(ctx.state_dir) / "statement_manifest.csv", FETCH_COLUMNS, "run_context"), ctx.evidence_dir,
+                                                   ctx.run_id, fetch=counted, now=ctx.now, min_interval=ctx.config.min_interval)
+                        added = AD.run_statement_checks(ctx.ledger_dir, ctx.universe.members, AE.AsOf(ctx.now()), AE.FreshnessPolicy.load(ctx.freshness_policy_path),
+                                                        statement_checks_path(ctx), stmt, ctx.run_id, ctx.now, failures)
+                        ctx.log(f"statement checks: {len(added)} filings checked, {len(failures)} failed and will be retried")
+                    if ctx.quarterly_policy_path:
+                        stmtq = sec_fetch.Collector(sec_fetch.Manifest(Path(ctx.state_dir) / "statement_manifest_quarterly.csv", FETCH_COLUMNS, "run_context"), ctx.evidence_dir,
+                                                    ctx.run_id, fetch=counted, now=ctx.now, min_interval=ctx.config.min_interval)
+                        addedq = QD.run_quarterly_statement_checks(ctx.ledger_dir, ctx.universe.members, AE.AsOf(ctx.now()), QF.QuarterlyFreshnessPolicy.load(ctx.quarterly_policy_path),
+                                                                   quarterly_checks_path(ctx), stmtq, ctx.run_id, ctx.now, failures)
+                        ctx.log(f"quarterly statement checks: {len(addedq)} filings checked, {len(failures)} failed in all and will be retried")
                 except sec_fetch.CollectionBlocked as exc:
                     result.outcome, result.detail = BLOCKED, str(exc)[:200]
                 except sec_fetch.BudgetExceeded as exc:
@@ -581,7 +611,7 @@ def run_pipeline(ctx: RunContext) -> RunResult:
                              if verified else None)
                 if gate_ok:
                     with tempfile.TemporaryDirectory(prefix="dataset_") as scratch:
-                        dataset_dir, fingerprint = (_build_dataset(ctx, Path(scratch)) if ctx.freshness_policy_path else (None, None))
+                        dataset_dir, fingerprint = (_build_dataset(ctx, Path(scratch)) if (ctx.freshness_policy_path or ctx.quarterly_policy_path) else (None, None))
                         previous = ((verified or {}).get("details") or {}).get("dataset")
                         if checkpoint["tree_sha256"] != held_tree or (fingerprint is not None and fingerprint != previous):  # nothing new: the pointer stays
                             _fault("before_verified")

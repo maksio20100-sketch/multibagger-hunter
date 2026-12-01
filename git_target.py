@@ -267,9 +267,14 @@ class GitTarget(GitClone, PT.LocalDirTarget):
         """The VERIFIED dataset at stable paths, written into the very commit that advances LATEST_VERIFIED (so it is visible if and only if verified)."""
         checkpoint = json.loads((self.root / "checkpoints" / f"{checkpoint_version:06d}.json").read_text(encoding="utf-8"))
         data = self.workdir / "data"
+        quarterly = Path(dataset_dir) / "quarterly"        # the quarterly dataset (M3) travels in a sub-folder and is published beside the annual one
         for name, source in (("annual_engineering_v1", Path(dataset_dir)), ("ledger_engineering_v1", self.root / "trees" / checkpoint["tree_sha256"])):
             shutil.rmtree(data / name, ignore_errors=True)
-            shutil.copytree(source, data / name, ignore=shutil.ignore_patterns("TREE.json"))
+            shutil.copytree(source, data / name, ignore=(lambda directory, names: ["quarterly"] if Path(directory) == Path(dataset_dir) and name == "annual_engineering_v1" else
+                                                         ["TREE.json"] if name == "ledger_engineering_v1" else []))
+        if quarterly.exists():
+            shutil.rmtree(data / "quarterly_engineering_v1", ignore_errors=True)
+            shutil.copytree(quarterly, data / "quarterly_engineering_v1")
         (data / "PUBLICATION.json").write_text(json.dumps({"verified_version": version, "checkpoint_version": checkpoint_version, "ledger_tree_sha256": checkpoint["tree_sha256"],
                                                            "published_utc": checkpoint["published_utc"], "run_id": checkpoint["run_id"]}, indent=1, sort_keys=True) + "\n")
 

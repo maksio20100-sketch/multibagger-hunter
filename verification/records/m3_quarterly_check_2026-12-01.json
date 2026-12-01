@@ -1,0 +1,23 @@
+{
+ "as_of_utc": "2026-12-01T15:25:28Z",
+ "ledger_tree_sha256": "0aa95fd76affa3270c65eecb66e3e4fcb8cc0edc2f05b9e24f4a2b57266cdbaf",
+ "outputs": {
+  "calendar.csv": "d5e79908236a6576db564a8f4a9206237ec603b1715100fd81351e108aab9c29",
+  "checks.csv": "b864db142105ee78bf5ee192a8e39ac4639af6f62343194988d6b94064fbb9fd",
+  "freshness.csv": "93bd7045bb73d7bb552a719f5c578f07c69d9de02c757f246fb68d5b10684748",
+  "issues.csv": "ac0cad483a330e4803d5455c672ed4ab5aee290186def609a28dcc4a8d9c0fa2",
+  "quarterly.csv": "533cc3351f23ee3c8730515f897a9889a20d986ff0ab7091bdea9034474b86b8",
+  "ttm.csv": "cf265b59b87d395cf013e03d75a81331f8acea15c3e87455ce5fb651f94d77af"
+ },
+ "recorded": "2026-12-01",
+ "result": {
+  "notes": [
+   "checked against the raw documents: 27413 reported quarters, 10593 derived quarters, 2524 debt sums, 27111 TTM values",
+   "as of 2026-12-01T15:25:28Z; 100 companies; currentness {'CURRENT': 100}; issues none"
+  ],
+  "problems": []
+ },
+ "scope_id": "m3-scope-1",
+ "source_commit_of_builder": "7aea4c8",
+ "what": "independent check of the quarterly dataset built from the M3 ledger (data/ledger_engineering_v2 on the local branch data/m3-ledger-engineering-v2) as of the baseline moment"
+}
