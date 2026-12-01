@@ -70,17 +70,25 @@ Raw evidence and credentials are never on `main` (`evidence/` and `.streamlit/se
 * One run at a time (`concurrency`, never cancelled mid-publish) and, independently, the lease on the branch.
 * Python 3.12 and hash-pinned dependencies in every job.
 
-## Manual steps to test on GitHub (in this order; nothing here has been done)
+## GitHub status (checked 2026-12-01)
 
-1. **Push `main`** (workflows and code): `git push origin main`. Open the Actions tab: **CI** runs on Python 3.12 by itself. It must be green: this is the first proof that the suite passes on 3.12.
+* `main` is on GitHub at `c7c1313` (the first M2.4 commit and the two fixes are all included). Local `main` equals `origin/main`.
+* **CI passed** (run #1 on `c7c1313`): CPython **3.12.16**, hash-verified install, **662 passed, 5 skipped**, 4 m 8 s. The 5 skips are all expected and all need things that are deliberately NOT on GitHub:
+  the real evidence store (2 tests: ledger seed, shadow replay), the local data branch (2 tests: real-ledger annual check, real statement pages), and 1 thread race test that the git target covers with separate clones.
+  Locally the same suite gives 666 passed, 1 skipped (the 4 extra pass because the evidence and data branch exist on the Mac). This is the first proof that the suite passes on Python 3.12.
+* The **data branch is NOT on GitHub** (`data/m2-ledger-engineering-v1` exists only locally, at `e1cb949`), the **status branch does not exist**, and the cloud pipeline has **not been bootstrapped**. No pipeline run has happened on GitHub.
+* The weekly M0 spike workflow has now run on its schedule once and succeeded, but GitHub started it **about 11.6 hours late** (scheduled 05:17 UTC Monday, started 16:53 UTC). Daily runs can therefore be late; the watchdog's 30-hour limit tolerates one such delay, not two.
+
+## Manual steps to test on GitHub (in this order; steps marked DONE have been done)
+
+1. **DONE** - Push `main` (workflows and code). **CI** ran on Python 3.12.16 and is green.
 2. **Push the data branch**: `git push origin data/m2-ledger-engineering-v1`.
 3. **Add the repository secret** `SEC_USER_AGENT` (Settings → Secrets and variables → Actions → New repository secret), in the form `MultibaggerHunter your-email@example.com` (the same value the M0 spike uses).
 4. **Settings → Actions → General → Workflow permissions**: choose "Read repository contents and packages permissions". The jobs ask for what they need.
 5. **Protect the two branches** (Settings → Rules → New branch ruleset, target `data/m2-ledger-engineering-v1` and `status/m2-pipeline`): block force pushes and deletions; do NOT require pull requests (the pipeline pushes directly). 
-6. **Bootstrap, once, from your Mac** (publishes the seed ledger and the 284 evidence files it refers to, about 24 MB, to the data branch; no SEC requests. The other ~3,350 files in your local `evidence/` are M1 universe-draw evidence: they are not needed by the ledger, stay local, and stay in your two backups). It uses your existing GitHub login (git credential helper); if git asks for credentials,
-   run it as shown with a token from the GitHub CLI instead:
+6. **Bootstrap, once, from your Mac** (publishes the seed ledger and the 284 evidence files it refers to, about 24 MB, to the data branch; no SEC requests. The other ~3,350 files in your local `evidence/` are M1 universe-draw evidence: they are not needed by the ledger, stay local, and stay in your two backups). It uses the same GitHub login that pushed `main` (the macOS keychain credential helper; nothing is asked interactively, and nothing is stored by the script). The GitHub CLI (`gh`) is not installed here, so no token is needed or created:
    ```bash
-   PIPELINE_GIT_TOKEN=$(gh auth token) .venv/bin/python scripts/pipeline_cloud.py bootstrap --remote https://github.com/<owner>/<repo>.git \
+   .venv/bin/python scripts/pipeline_cloud.py bootstrap --remote https://github.com/<owner>/<repo>.git \
      --ledger-dir <checkout of the data branch>/data/ledger_engineering_v1 --evidence-dir evidence --annual-dir <checkout of the data branch>/data/annual_engineering_v1
    ```
    (`<checkout of the data branch>`: `git worktree add ../mh-data data/m2-ledger-engineering-v1`.)

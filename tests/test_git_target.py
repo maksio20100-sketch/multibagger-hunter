@@ -293,3 +293,11 @@ def test_remote_verification_reads_the_remote_not_the_working_folder(w):
     assert a.has_evidence(blob)
     problems = GT.GitTarget(w.tmp / "other", w.remote, "data").verify_remote_evidence(w.shas[:2] + [blob])
     assert problems == [f"{blob[:12]}: missing from the branch"]
+
+
+def test_the_system_git_configuration_stays_visible_so_the_owners_own_login_can_push(tmp_path):
+    """Regression (found by comparing the pipeline's git environment with this Mac's setup): the macOS keychain credential helper is configured in the
+    SYSTEM gitconfig; hiding that file (GIT_CONFIG_NOSYSTEM) would make a bootstrap push fail to authenticate."""
+    target = GT.GitTarget(tmp_path / "c", make_remote(tmp_path), "data")
+    assert "GIT_CONFIG_NOSYSTEM" not in target._env()
+    assert target._env()["GIT_TERMINAL_PROMPT"] == "0"                         # but nothing may ever wait for keyboard input

@@ -68,8 +68,10 @@ class GitClone:
 
     # ---- git plumbing --------------------------------------------------------------------------------------------------------------------
     def _env(self) -> Dict[str, str]:
+        # Deliberately NOT hiding the system git configuration: on macOS the keychain credential helper lives there, and it is what lets the owner's own
+        # login push without a token. (Hooks are disabled per command instead.)
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_AUTHOR_NAME=self.identity["name"], GIT_AUTHOR_EMAIL=self.identity["email"],
-                   GIT_COMMITTER_NAME=self.identity["name"], GIT_COMMITTER_EMAIL=self.identity["email"], GIT_CONFIG_NOSYSTEM="1")
+                   GIT_COMMITTER_NAME=self.identity["name"], GIT_COMMITTER_EMAIL=self.identity["email"])
         token = os.environ.get(self.token_env, "")
         env.pop(self.token_env, None)
         if token and self.remote.startswith("https://github.com/"):
