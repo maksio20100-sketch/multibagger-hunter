@@ -1,0 +1,18 @@
+{
+ "checked_at": "2026-12-01T15:37:16Z",
+ "notes": [
+  "A: 37 commits, straight line, 10 by the pipeline identity, all 10 pre-publication commits present",
+  "B: 5 lease versions, holders ['bootstrap', 'publish-20261201T152429Z'], last state released",
+  "C: 298 evidence files, 0 fail their fingerprint; the latest checkpoint names 298",
+  "D: 2 checkpoints, 2 trees present and intact",
+  "E: verified v1 -> checkpoint 2 run publish-20261201T152429Z; published ledger = verified tree (409 files byte-identical); dataset fingerprints match",
+  "F: manifest as of 2026-12-01T15:25:28Z, built from source e0b8e4e (clean), 100 companies, 1413 rows, issues none",
+  "G: 101 journal transactions, all committed, none open",
+  "H: heartbeat run publish-20261201T152429Z (source e0b8e4e, 100 polled, 105 requests, gate True); last success 0:11:42.111011 before the check; watchdog runs [('success', '2026-12-01T15:28:09Z')]",
+  "I: GitHub ran source ['e0b8e4ed579f0384927fec781de35200297c4350'] on main; it is in main's history; the verified record, manifest and heartbeat all name e0b8e4e",
+  "J: 922 published text files scanned: no credential-like text, no e-mail address in the pipeline's files"
+ ],
+ "problems": [
+  "E: the published dataset has no README (its disclaimers are missing)"
+ ]
+}
