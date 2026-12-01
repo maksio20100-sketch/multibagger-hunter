@@ -1,0 +1,13 @@
+# Protective rules for people who open this DATA branch in a git tool (for example GitHub Desktop) from a folder that also holds the owner's local files.
+# Anchored with a leading slash on purpose: they match ONLY at the top of the folder, never pipeline/evidence/ (which the pipeline publishes, and force-adds).
+/evidence/
+/.streamlit/secrets.toml
+/.env
+/.env.*
+/.venv/
+/venv/
+/.claude/
+*.key
+*.pem
+__pycache__/
+*.py[cod]
