@@ -1,0 +1,27 @@
+{
+ "all_identical": true,
+ "as_of_utc": "2026-12-01T15:25:28Z",
+ "baseline_data_branch_head": "c31e3e424471b618b6dfd57ca143b4949a4dc212",
+ "baseline_source_commit": "e0b8e4e",
+ "freshness_policy_matches_baseline": true,
+ "m3_ledger_tree_sha256": "0aa95fd76affa3270c65eecb66e3e4fcb8cc0edc2f05b9e24f4a2b57266cdbaf",
+ "m3_scope_id": "m3-scope-1",
+ "recorded_utc": "2026-12-01T16:16:18Z",
+ "results": {
+  "annual.csv": {
+   "baseline_sha256": "89d354ffa95c29bdfbbc73f8a5373a5dcebc7aa5864e56a5b0c352bb3c7f486b",
+   "identical": true,
+   "rebuilt_sha256": "89d354ffa95c29bdfbbc73f8a5373a5dcebc7aa5864e56a5b0c352bb3c7f486b"
+  },
+  "issues.csv": {
+   "baseline_sha256": "ac0cad483a330e4803d5455c672ed4ab5aee290186def609a28dcc4a8d9c0fa2",
+   "identical": true,
+   "rebuilt_sha256": "ac0cad483a330e4803d5455c672ed4ab5aee290186def609a28dcc4a8d9c0fa2"
+  },
+  "quality.csv": {
+   "baseline_sha256": "76f17b27b7ee7edb3163c571001b853cbb1b80c265a784cc5ff51fdb1e5492ff",
+   "identical": true,
+   "rebuilt_sha256": "76f17b27b7ee7edb3163c571001b853cbb1b80c265a784cc5ff51fdb1e5492ff"
+  }
+ }
+}

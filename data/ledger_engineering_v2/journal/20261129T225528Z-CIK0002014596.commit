@@ -1,0 +1,11 @@
+{
+ "committed_utc": "2026-11-29T22:55:28Z",
+ "how": "applied",
+ "post_sha256": {
+  "captures.csv": "d1669ad73adeafec99d357885902edaf8d33c624cb66f4b30ee3b70626363f3c",
+  "facts/CIK0002014596.csv": "f5cbb6cfe57dc15c200cfa9b1151f633ad40eb8630bda58a579c706edb44d3ab",
+  "filings/CIK0002014596.csv": "e41dc73e62e51b4ccd7170e123bbf66e7df5fb3a60c1ac9120aaad417b65bd7c",
+  "sources.csv": "185b69e9bae01c588cd8f1defddaf3dba71b5748d7d0f30c9961009a0deccf09"
+ },
+ "txn_id": "20261129T225528Z-CIK0002014596"
+}

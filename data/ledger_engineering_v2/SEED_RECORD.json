@@ -1,0 +1,18 @@
+{
+ "evidence_retrieved_between_utc": [
+  "2026-11-28T22:05:43Z",
+  "2026-11-29T22:45:31Z"
+ ],
+ "recovered_before_seeding": [],
+ "scope_id": "m3-scope-1",
+ "scope_sha256": "77073b2b6688a05c2758f3c9138265a2e5bdf197f075211c029430fcd14b6bf7",
+ "snapshot_id": "20261129T225528Z",
+ "universe": {
+  "basis": "selected 2026-11-28 from the listing status and filings known on that date; NOT historical membership; NOT survivorship-bias-free; NOT for backtesting",
+  "companies": 100,
+  "fingerprint": "6d3ae2e26029408e375058d40121e66878d2a4c5e5b49bd8b30a1a2db8d5fdea",
+  "id": "engineering_v1",
+  "revision": "r1"
+ },
+ "what_this_is": "an OBSERVATION replayed OFFLINE from the stored evidence that the M2 ledger was seeded from, under the wider M3 scope: every fact's first_seen_snapshot is the seed snapshot, earlier history is RECONSTRUCTED from that single observation using filing acceptance times, and the facts of the concepts added in M3 are reconstructed in exactly the same sense. It is not verified point-in-time data."
+}
