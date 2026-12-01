@@ -7,6 +7,8 @@
                                   throw-away local clone, no heartbeat is written, nothing is pushed. A live lease held by a publisher makes it stop.
                   --mode publish  fenced writes (fast-forward-only pushes) to the data branch, heartbeats on the status branch. Refuses to start unless the
                                   source commit is exactly --expect-commit and the source tree is unmodified.
+    bootstrap-local  the same, with NO network and NO credentials: the checkpoint and evidence are committed onto the LOCAL data branch, which the owner
+                then publishes once (GitHub Desktop is enough). The branch arrives on GitHub in one atomic push that includes the evidence.
     watchdog    read the heartbeat from the status branch; exit 1 if there has been no successful run within --max-age-hours.
 
 SECRETS: SEC_USER_AGENT (identifies us to the SEC) and, for publish/bootstrap/watchdog writes, PIPELINE_GIT_TOKEN (the workflow's GITHUB_TOKEN). Neither is ever
@@ -17,6 +19,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -172,6 +175,49 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def git_in(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    result = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=repo, capture_output=True, text=True, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    if check and result.returncode:
+        raise RuntimeError(f"git {args[0]} failed: {result.stderr.strip()[:300]}")
+    return result
+
+
+def cmd_bootstrap_local(args: argparse.Namespace) -> int:
+    """Bootstrap WITHOUT any network or credentials: the seed checkpoint and ALL the evidence it needs are committed onto the LOCAL data branch (in a
+    scratch repository first, then brought back as a fast-forward). The owner then publishes that branch once (for example with GitHub Desktop): the branch
+    reaches GitHub in one atomic push that already contains the evidence and the checkpoint, and it never contains a verified pointer."""
+    repo, branch = Path(args.repo_dir).resolve(), args.data_branch
+    if git_in(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode:
+        print(f"the local branch {branch} does not exist")
+        return EXIT_PREFLIGHT
+    if git_in(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == branch:
+        print(f"{branch} is checked out: switch to another branch (for example main) first, so it can be updated safely")
+        return EXIT_PREFLIGHT
+    work = Path(tempfile.mkdtemp(prefix="pipeline_bootstrap_local_"))
+    try:
+        bare = work / "seed.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+        git_in(repo, "push", "-q", str(bare), f"refs/heads/{branch}:refs/heads/{branch}")
+        extract = work / "extract"
+        extract.mkdir()
+        archive = subprocess.run(["git", "archive", branch, "data/ledger_engineering_v1", "data/annual_engineering_v1"], cwd=repo, capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", str(extract)], input=archive, check=True)
+        code = cmd_bootstrap(argparse.Namespace(remote=str(bare), data_branch=branch, ledger_dir=extract / "data" / "ledger_engineering_v1", evidence_dir=args.evidence_dir,
+                                                annual_dir=extract / "data" / "annual_engineering_v1", force_new_checkpoint=False))
+        if code != EXIT_OK:
+            return code
+        before = git_in(repo, "rev-parse", branch).stdout.strip()
+        fetched = git_in(repo, "fetch", "-q", str(bare), f"refs/heads/{branch}:refs/heads/{branch}", check=False)  # no '+': only a fast-forward is accepted
+        if fetched.returncode:
+            print("the branch could not be advanced as a fast-forward; nothing was changed:", fetched.stderr.strip()[:200])
+            return EXIT_PREFLIGHT
+        after = git_in(repo, "rev-parse", branch).stdout.strip()
+        print(f"local branch {branch}: {before[:7]} -> {after[:7]} ({git_in(repo, 'rev-list', '--count', f'{before}..{after}').stdout.strip()} new commits); nothing was pushed")
+        return EXIT_OK
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def cmd_watchdog(args: argparse.Namespace) -> int:
     remote = args.remote or default_remote()
     work = Path(tempfile.mkdtemp(prefix="pipeline_watchdog_"))
@@ -190,7 +236,7 @@ def cmd_watchdog(args: argparse.Namespace) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "bootstrap", "watchdog"):
+    for name in ("run", "bootstrap", "bootstrap-local", "watchdog"):
         p = sub.add_parser(name)
         p.add_argument("--remote", default="", help="default: https://github.com/$GITHUB_REPOSITORY.git")
         p.add_argument("--data-branch", default=DATA_BRANCH)
@@ -204,10 +250,13 @@ def main() -> None:
             p.add_argument("--evidence-dir", type=Path, required=True)
             p.add_argument("--annual-dir", type=Path, required=True, help="folder with the statement_checks.csv / statement_manifest.csv to start from")
             p.add_argument("--force-new-checkpoint", action="store_true")
+        if name == "bootstrap-local":
+            p.add_argument("--repo-dir", type=Path, default=ROOT)
+            p.add_argument("--evidence-dir", type=Path, required=True)
         if name == "watchdog":
             p.add_argument("--max-age-hours", type=float, default=30.0)
     args = parser.parse_args()
-    sys.exit({"run": cmd_run, "bootstrap": cmd_bootstrap, "watchdog": cmd_watchdog}[args.command](args))
+    sys.exit({"run": cmd_run, "bootstrap": cmd_bootstrap, "bootstrap-local": cmd_bootstrap_local, "watchdog": cmd_watchdog}[args.command](args))
 
 
 if __name__ == "__main__":

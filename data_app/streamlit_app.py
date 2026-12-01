@@ -47,6 +47,9 @@ cols[0].metric("Companies", manifest.get("companies", "?"))
 cols[1].metric("Annual rows", manifest.get("rows", "?"))
 cols[2].metric("Companies with issues", manifest.get("companies_with_issues", "?"))
 cols[3].metric("As of (UTC)", manifest.get("as_of_utc", "?"))
+if not publication:
+    st.error("NOT A VERIFIED PUBLICATION: no PUBLICATION.json is published with this dataset, so it did not pass the pipeline's verification gate. "
+             "Treat it as a draft engineering extract.")
 if publication:
     st.caption(f"Verified publication v{publication.get('verified_version')} (checkpoint {publication.get('checkpoint_version')}), "
                f"ledger fingerprint {str(publication.get('ledger_tree_sha256', ''))[:12]}")

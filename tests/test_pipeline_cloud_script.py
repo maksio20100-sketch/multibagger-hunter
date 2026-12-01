@@ -155,3 +155,80 @@ def test_the_watchdog_reports_a_fresh_stale_or_missing_heartbeat(project):
     project.env.world.advance(hours=31)
     assert PC.cmd_watchdog(project.args("watchdog")) == PC.EXIT_UNHEALTHY
     assert PC.cmd_watchdog(project.args("watchdog", status_branch="status/never-written")) == PC.EXIT_UNHEALTHY
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# bootstrap-local: no network, no credentials, one atomic publication later
+# ---------------------------------------------------------------------------------------------------------------
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+
+def make_repo(project, tmp_path, checked_out="main"):
+    """A working repository like the owner's: `main` checked out, and a local DATA branch holding the seed ledger and the annual folder."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=repo, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "-b", "main")
+    (repo / "README.md").write_text("code lives here")
+    run("add", "-A"); run("commit", "-q", "-m", "main")
+    run("checkout", "-q", "--orphan", "data"); run("rm", "-rq", "--cached", "."); shutil.rmtree(repo / "README.md", ignore_errors=True)
+    shutil.copytree(project.env.ledger_dir, repo / "data" / "ledger_engineering_v1")
+    (repo / "data" / "annual_engineering_v1").mkdir(parents=True)
+    (repo / "data" / "annual_engineering_v1" / "README.md").write_text("draft")
+    run("add", "-A", "-f"); run("commit", "-q", "-m", "seed")
+    run("checkout", "-q", checked_out)
+    return repo
+
+
+def branches_of(repo):
+    return subprocess.run(["git", "for-each-ref", "--format=%(refname:short)"], cwd=repo, capture_output=True, text=True).stdout.split()
+
+
+def test_bootstrap_local_commits_the_checkpoint_and_all_evidence_locally_without_pushing_or_verifying(project, tmp_path):
+    repo = make_repo(project, tmp_path)
+    args = argparse.Namespace(repo_dir=repo, data_branch="data", evidence_dir=project.env.evidence_dir)
+    before = subprocess.run(["git", "rev-parse", "data"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    assert PC.cmd_bootstrap_local(args) == PC.EXIT_OK
+    after = subprocess.run(["git", "rev-parse", "data"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    assert after != before and subprocess.run(["git", "merge-base", "--is-ancestor", before, after], cwd=repo).returncode == 0     # a pure fast-forward
+    names = subprocess.run(["git", "ls-tree", "-r", "--name-only", "data"], cwd=repo, capture_output=True, text=True).stdout.splitlines()
+    assert any(n.startswith("pipeline/evidence/blobs/") for n in names) and any(n.startswith("pipeline/checkpoints/") for n in names)
+    assert not any(n.startswith("pipeline/verified/") for n in names) and "data/PUBLICATION.json" not in names          # NEVER verified by a bootstrap
+    assert branches_of(repo) == ["data", "main"]                                                                       # no remote, nothing pushed, no new branch
+    target = GT.GitTarget(tmp_path / "audit", str(repo), "data")                                                     # the checkpoint and evidence verify as a unit
+    assert target.latest_checkpoint() and target.latest_verified() is None and target.verify_published() == []
+    assert target.verify_remote_evidence(target.latest_checkpoint()["evidence_sha256"]) == []
+
+
+def test_after_bootstrap_local_a_dry_run_changes_nothing_and_the_first_verified_record_comes_only_from_a_gated_publish_run(project, tmp_path):
+    repo = make_repo(project, tmp_path)
+    assert PC.cmd_bootstrap_local(argparse.Namespace(repo_dir=repo, data_branch="data", evidence_dir=project.env.evidence_dir)) == PC.EXIT_OK
+    head = lambda: subprocess.run(["git", "rev-parse", "data"], cwd=repo, capture_output=True, text=True).stdout.strip()  # noqa: E731
+    bootstrapped = head()
+    assert PC.cmd_run(project.args("run", remote=str(repo), mode="dry-run")) == PC.EXIT_OK
+    assert head() == bootstrapped                                                      # a dry run never writes
+    assert PC.cmd_run(project.args("run", remote=str(repo), mode="publish")) == PC.EXIT_OK
+    names = subprocess.run(["git", "ls-tree", "-r", "--name-only", "data"], cwd=repo, capture_output=True, text=True).stdout.splitlines()
+    assert any(n.startswith("pipeline/verified/") for n in names) and "data/PUBLICATION.json" in names
+
+
+def test_bootstrap_local_refuses_the_checked_out_branch_a_missing_branch_and_a_second_run(project, tmp_path):
+    repo = make_repo(project, tmp_path, checked_out="data")
+    assert PC.cmd_bootstrap_local(argparse.Namespace(repo_dir=repo, data_branch="data", evidence_dir=project.env.evidence_dir)) == PC.EXIT_PREFLIGHT
+    subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True, capture_output=True)
+    assert PC.cmd_bootstrap_local(argparse.Namespace(repo_dir=repo, data_branch="nope", evidence_dir=project.env.evidence_dir)) == PC.EXIT_PREFLIGHT
+    assert PC.cmd_bootstrap_local(argparse.Namespace(repo_dir=repo, data_branch="data", evidence_dir=project.env.evidence_dir)) == PC.EXIT_OK
+    head = subprocess.run(["git", "rev-parse", "data"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    assert PC.cmd_bootstrap_local(argparse.Namespace(repo_dir=repo, data_branch="data", evidence_dir=project.env.evidence_dir)) == PC.EXIT_OK
+    assert subprocess.run(["git", "rev-parse", "data"], cwd=repo, capture_output=True, text=True).stdout.strip() == head      # already bootstrapped: no change
+
+
+def test_bootstrap_local_stops_and_changes_nothing_when_evidence_is_missing(project, tmp_path):
+    repo = make_repo(project, tmp_path)
+    empty = tmp_path / "empty_evidence"
+    empty.mkdir()
+    before = subprocess.run(["git", "rev-parse", "data"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    with pytest.raises(Exception):
+        PC.cmd_bootstrap_local(argparse.Namespace(repo_dir=repo, data_branch="data", evidence_dir=empty))
+    assert subprocess.run(["git", "rev-parse", "data"], cwd=repo, capture_output=True, text=True).stdout.strip() == before

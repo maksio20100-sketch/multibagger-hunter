@@ -63,6 +63,18 @@ def test_the_app_renders_the_dataset_the_warning_and_the_company_table(tmp_path,
     assert not at.exception
 
 
+def test_a_dataset_without_a_publication_record_is_labelled_as_not_verified(tmp_path, monkeypatch):
+    AppTest = pytest.importorskip("streamlit.testing.v1").AppTest
+    source = publish(tmp_path)
+    (Path(source) / "data" / "PUBLICATION.json").unlink()
+    monkeypatch.setenv("DATA_SOURCE", source)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception and any("NOT A VERIFIED PUBLICATION" in e.value for e in at.error)
+    monkeypatch.setenv("DATA_SOURCE", publish(tmp_path / "again"))
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not any("NOT A VERIFIED PUBLICATION" in e.value for e in at.error)
+
+
 def test_the_app_shows_open_issues_prominently(tmp_path, monkeypatch):
     AppTest = pytest.importorskip("streamlit.testing.v1").AppTest
     monkeypatch.setenv("DATA_SOURCE", publish(tmp_path, issues="2,BBB,REVENUE_UNVERIFIED,x\n"))
