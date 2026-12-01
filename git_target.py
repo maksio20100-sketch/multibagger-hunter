@@ -104,8 +104,8 @@ class GitClone:
             if self.create_branch and self.remote_head() is None:
                 self._git("checkout", "-q", "--orphan", self.branch, check=False)
                 self._git("reset", "-q", "--hard", check=False)
-                self._git("commit", "-q", "--allow-empty", "-m", "Start the data branch")
-                self._push("Start the data branch", force_new=True)
+                self._git("commit", "-q", "--allow-empty", "-m", f"Start the {self.branch} branch")
+                self._push(f"Start the {self.branch} branch", force_new=True)
                 return
             raise TargetError(f"cannot read branch {self.branch} from the remote: {fetched.stderr.strip()[:200]}")
         self._git("checkout", "-q", "-B", self.branch, f"origin/{self.branch}")

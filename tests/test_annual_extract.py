@@ -314,6 +314,19 @@ def test_the_dataset_is_deterministic_and_the_manifest_fingerprints_inputs_and_o
     assert on_disk["outputs"]["annual.csv"] == m1["outputs"]["annual.csv"]
 
 
+def test_every_dataset_build_carries_its_readme_with_the_disclaimers(tmp_path):
+    """Regression (found by the remote verification): the published dataset folder is replaced as a whole, which silently dropped the README that had been committed
+    beside it. The README is now written by the builder, so every publication carries its disclaimer."""
+    env = Env(tmp_path / "env", n=1)
+    env.run()
+    AD.build_dataset(env.ledger_dir, env.universe.members, AE.AsOf(utc("2026-12-01T12:00:00Z")), policy_file(tmp_path), tmp_path / "none.csv", tmp_path / "out")
+    text = (tmp_path / "out" / "README.md").read_text()
+    assert "NOT for backtesting" in text and "RECONSTRUCTED" in text and "never back-dated" in text and "not investment advice" in text
+    again = tmp_path / "again"
+    AD.build_dataset(env.ledger_dir, env.universe.members, AE.AsOf(utc("2026-12-02T12:00:00Z")), policy_file(tmp_path), tmp_path / "none.csv", again)
+    assert (again / "README.md").read_text() == text                                   # static: it never changes the dataset fingerprint
+
+
 def test_the_ledger_fingerprint_changes_when_the_ledger_changes(tmp_path):
     env = Env(tmp_path, n=2)
     env.run()

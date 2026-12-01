@@ -96,6 +96,7 @@ def test_a_clean_run_publishes_evidence_ledger_pointer_and_the_verified_dataset_
     checkpoint = json.loads(cloud.show(f"pipeline/checkpoints/{verified['checkpoint_version']:06d}.json"))
     assert set(checkpoint["evidence_sha256"]) <= shas                       # nothing the ledger names is missing from the branch
     assert not any("TREE.json" in t for t in cloud.tree() if t.startswith("data/"))
+    assert "data/annual_engineering_v1/README.md" in cloud.tree()                      # the disclaimer is published with the dataset
 
 
 def test_every_evidence_file_the_ledger_references_is_on_the_branch_and_re_reads_clean(tmp_path):

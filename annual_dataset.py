@@ -26,6 +26,18 @@ STATEMENT_COLUMNS = ["cik", "accession", "form", "accepted_utc", "status", "peri
 QUALITY_COLUMNS = ["cik", "ticker", "as_of_utc", "basis", "latest_period_end", "latest_revenue", "revenue_code", "revenue_source", "origin", "issues"]
 STATEMENT_MANIFEST_COLUMNS = sec_fetch.BASE_COLUMNS + ["server_date", "run_context"]
 FORMAT = "annual_dataset v1"
+README_TEXT = """# annual_engineering_v1 (engineering use only)
+
+Written by the pipeline (`annual_dataset.build_dataset`) together with every publication of this dataset; the folder is replaced as a whole, so this note travels with it.
+
+* NOT survivorship-bias-free and NOT for backtesting: the Nov-2026 engineering universe.
+* Rows marked RECONSTRUCTED are placed in time from a later observation by filing acceptance time; they are not verified point-in-time data. OBSERVED means the
+  pipeline itself saw the filing arrive.
+* `MANIFEST.json` fingerprints every input and output (ledger, policies, statement checks, source commit, environment) and states the as-of moment and basis.
+* `statement_checks.csv` holds the income-statement verifications with each document's TRUE retrieval time; the dataset column `revenue_evidence_retrieved_utc` repeats it.
+  Verification is never back-dated. A DERIVED revenue (segment lines added) is labelled as such and is never called verified consolidated revenue.
+* Research data, not investment advice.
+"""
 
 
 def file_sha256(path: Path) -> str:
@@ -127,6 +139,7 @@ def build_dataset(ledger_dir: Path, members: List[Any], as_of: AE.AsOf, policy_p
                         "annual periods are identified by dates (350-380 days) in 10-K facts only"],
     }
     manifest.update(extra or {})
+    (out_dir / "README.md").write_text(README_TEXT, encoding="utf-8")
     (out_dir / "MANIFEST.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return manifest
 

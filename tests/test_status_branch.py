@@ -27,6 +27,7 @@ def test_a_heartbeat_creates_the_status_branch_and_leaves_the_data_branch_alone(
     beat = json.loads(git(remote, "show", "status/m2-pipeline:heartbeat.json"))
     assert beat["last_success"]["run_id"] == "r1" and beat["last_beat"]["event"] == "FINISHED" and beat["last_start_utc"] == "2026-12-01T12:00:00Z"
     assert git(remote, "rev-parse", "data").strip() == data_head                       # the data branch did not move
+    assert git(remote, "log", "--format=%s", "status/m2-pipeline").splitlines()[-1] == "Start the status/m2-pipeline branch"
 
 
 def test_a_failed_run_does_not_move_last_success(tmp_path):
