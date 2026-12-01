@@ -1,6 +1,6 @@
 # M2: the automated financial-data pipeline
 
-Status: **M2.1 approved (2026-11-29). M2.2 (incremental pipeline) is implemented and committed locally; M2.3 (annual dataset, consolidated revenue, freshness, income-statement verification) is implemented and committed locally. M2.4 (cloud automation: git publish target, workflows, heartbeats, automated statement verification) is implemented and tested locally; see `docs/M2_CLOUD.md`. Nothing is pushed, deployed or published remotely, and no production automation is enabled.**
+Status: **M2.1 approved (2026-11-29). M2.2 (incremental pipeline) is implemented and committed locally; M2.3 (annual dataset, consolidated revenue, freshness, income-statement verification) is implemented and committed locally. M2.4 (cloud automation) is on GitHub and was verified independently (M2.5); no schedule is active. Operations, kill switch and costs: `docs/M2_OPERATIONS.md`; closure: `docs/M2_COMPLETION_REPORT.md`; next: `docs/M3_PLAN.md`. Nothing is pushed, deployed or published remotely, and no production automation is enabled.**
 Approved architecture, decisions and safeguards: see the M2 proposal and checkpoints in the project history; this file records what exists.
 
 ## M2.1 in one paragraph

@@ -4,11 +4,13 @@
 #   dry-run  The real SEC is polled and every gate runs, but the data branch is only READ (this job's token cannot write: contents: read) and nothing is
 #            pushed. Use it to test.
 #   publish  Fenced, fast-forward-only writes to the data branch and heartbeats on the status branch. It runs ONLY when ALL of these hold:
-#              * started by hand (workflow_dispatch) with mode = publish,
+#              * started by hand (workflow_dispatch) with mode = publish, OR by the schedule (once the owner has enabled it),
 #              * on the main branch,
 #              * the repository variable PIPELINE_PUBLISH_ENABLED is exactly "true" (it does not exist until the owner creates it).
+#            A scheduled run never does a dry run: with the kill switch off, scheduled runs simply skip.
 #
-# NO SCHEDULE IS ACTIVE. To start daily production runs the owner uncomments the `schedule:` block below AND sets the variable; see docs/M2_CLOUD.md.
+# NO SCHEDULE IS ACTIVE. A schedule is PREPARED below (commented out). To start automatic runs the owner uncomments it and pushes; see docs/M2_OPERATIONS.md.
+# The kill switch is the repository variable PIPELINE_PUBLISH_ENABLED: set it to anything but "true" (or delete it) and NO publish job starts, scheduled or manual.
 #
 # Secrets: SEC_USER_AGENT (repository secret, your contact for the SEC). The git token is the workflow's own short-lived GITHUB_TOKEN (never stored anywhere).
 name: M2 pipeline
@@ -21,8 +23,12 @@ on:
         type: choice
         options: [dry-run, publish]
         default: dry-run
+  # PREPARED, NOT ACTIVE. Twice a day (UTC), at odd minutes because GitHub delays runs that start on the hour. GitHub may start a scheduled run hours late or
+  # drop one under load (an 11.6-hour delay was observed on this repository), so two runs a day cover for each other; the pipeline's schedules are in calendar days and
+  # a run is idempotent, so a late, dropped or doubled run is harmless. To activate: remove the leading "# " from the three lines below and push (see docs/M2_OPERATIONS.md).
   # schedule:
-  #   - cron: "41 6 * * *"   # daily 06:41 UTC; an odd minute because GitHub delays runs at the start of each hour. Production: see docs/M2_CLOUD.md.
+  #   - cron: "41 6 * * *"
+  #   - cron: "41 18 * * *"
 
 # No permissions by default: every job states exactly what it needs.
 permissions: {}
@@ -60,7 +66,7 @@ jobs:
         run: python scripts/pipeline_cloud.py run --mode dry-run --expect-commit "$GITHUB_SHA"
 
   publish:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && github.ref == 'refs/heads/main' && vars.PIPELINE_PUBLISH_ENABLED == 'true' }}
+    if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.PIPELINE_PUBLISH_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

@@ -71,16 +71,97 @@ def test_the_pipeline_workflow_is_manual_and_has_no_active_schedule():
     assert set(triggers(load("pipeline-watchdog.yml"))) == {"workflow_dispatch"}
 
 
-def test_the_dry_run_job_cannot_write_and_publish_needs_three_independent_conditions():
+def gate(expression, **values):
+    """Evaluate a workflow `if:` expression (only literals, ==, && and || are allowed) for given context values. Unset variables are the empty string, as in GitHub."""
+    body = expression.strip()
+    body = body[3:-2].strip() if body.startswith("${{") else body
+    assert re.fullmatch(r"[\w./\s'()&|=-]+", body), body
+    python = body.replace("&&", " and ").replace("||", " or ")
+    for name in ("github.event_name", "inputs.mode", "github.ref", "vars.PIPELINE_PUBLISH_ENABLED"):
+        python = python.replace(name, repr(values.get(name, "")))
+    return bool(eval(python, {"__builtins__": {}}, {}))  # noqa: S307 - the expression is this repository's own text, validated above
+
+
+def test_the_dry_run_job_cannot_write_and_publish_needs_independent_conditions():
     doc = load("pipeline.yml")
     assert doc["permissions"] == {}                                           # nothing by default
     assert doc["jobs"]["dry-run"]["permissions"] == {"contents": "read"}
     assert doc["jobs"]["publish"]["permissions"] == {"contents": "write"}      # and nothing else: no issues, pull-requests, actions, id-token, packages...
-    condition = doc["jobs"]["publish"]["if"]
-    assert "inputs.mode == 'publish'" in condition and "github.ref == 'refs/heads/main'" in condition and "vars.PIPELINE_PUBLISH_ENABLED == 'true'" in condition
-    assert "inputs.mode == 'dry-run'" in doc["jobs"]["dry-run"]["if"]
     assert "--mode dry-run" in str(steps(doc, "dry-run")[-1]["run"]) and "--mode publish" in str(steps(doc, "publish")[-1]["run"])
     assert "--mode publish" not in text("pipeline.yml").split("  publish:")[0]
+
+
+def test_the_publish_condition_over_every_combination_of_trigger_branch_and_kill_switch():
+    publish = load("pipeline.yml")["jobs"]["publish"]["if"]
+    dry = load("pipeline.yml")["jobs"]["dry-run"]["if"]
+    for event, mode in (("workflow_dispatch", "publish"), ("workflow_dispatch", "dry-run"), ("schedule", ""), ("push", ""), ("pull_request", "")):
+        for ref in ("refs/heads/main", "refs/heads/other", "refs/pull/1/merge"):
+            for switch in ("true", "false", "TRUE", "yes", ""):
+                ctx = {"github.event_name": event, "inputs.mode": mode, "github.ref": ref, "vars.PIPELINE_PUBLISH_ENABLED": switch}
+                expected = ((event == "workflow_dispatch" and mode == "publish") or event == "schedule") and ref == "refs/heads/main" and switch == "true"
+                assert gate(publish, **ctx) is expected, ctx
+                assert gate(dry, **ctx) is (event == "workflow_dispatch" and mode == "dry-run"), ctx             # a scheduled run is never a dry run
+
+
+def test_the_kill_switch_stops_every_publication_whatever_started_it():
+    publish = load("pipeline.yml")["jobs"]["publish"]["if"]
+    for event, mode in (("workflow_dispatch", "publish"), ("schedule", "")):
+        assert gate(publish, **{"github.event_name": event, "inputs.mode": mode, "github.ref": "refs/heads/main", "vars.PIPELINE_PUBLISH_ENABLED": "true"}) is True
+        for off in ("", "false", "False", "0", "no", "disabled", "true "):
+            assert gate(publish, **{"github.event_name": event, "inputs.mode": mode, "github.ref": "refs/heads/main", "vars.PIPELINE_PUBLISH_ENABLED": off}) is False, off
+
+
+def switched_on(name):
+    """The workflow text with its PREPARED schedule block uncommented, exactly as the owner is told to do it."""
+    body = text(name)
+    out, inside = [], False
+    for line in body.splitlines():
+        if re.fullmatch(r"  # schedule:", line):
+            inside = True
+        if inside and re.fullmatch(r"  #( {3}- cron: .*|)", line.rstrip()) is None and not line.startswith("  # schedule:"):
+            inside = False
+        out.append(line.replace("# ", "", 1) if inside else line)
+    return "\n".join(out) + "\n"
+
+
+def test_the_prepared_pipeline_schedule_parses_when_switched_on_and_keeps_every_gate():
+    doc = yaml.safe_load(switched_on("pipeline.yml"))
+    crons = [c["cron"] for c in triggers(doc)["schedule"]]
+    assert len(crons) == 2 and set(triggers(doc)) == {"workflow_dispatch", "schedule"}
+    hours = sorted(int(c.split()[1]) for c in crons)
+    assert hours[1] - hours[0] == 12                                           # two runs a day cover for each other
+    assert all(c.split()[0] not in ("0", "00", "15", "30", "45") for c in crons) and all(c.split()[2:] == ["*", "*", "*"] for c in crons)    # odd minute, every day
+    assert doc["permissions"] == {} and doc["jobs"]["dry-run"]["permissions"] == {"contents": "read"} and doc["jobs"]["publish"]["permissions"] == {"contents": "write"}
+    assert doc["concurrency"] == {"group": "m2-pipeline", "cancel-in-progress": False} and doc["jobs"]["publish"]["timeout-minutes"] == 45
+    assert '--expect-commit "$GITHUB_SHA"' in steps(doc, "publish")[-1]["run"] and "--mode publish" in steps(doc, "publish")[-1]["run"]
+    publish = doc["jobs"]["publish"]["if"]
+    assert gate(publish, **{"github.event_name": "schedule", "github.ref": "refs/heads/main", "vars.PIPELINE_PUBLISH_ENABLED": "true"}) is True
+    assert gate(publish, **{"github.event_name": "schedule", "github.ref": "refs/heads/main", "vars.PIPELINE_PUBLISH_ENABLED": "false"}) is False
+    assert gate(doc["jobs"]["dry-run"]["if"], **{"github.event_name": "schedule", "github.ref": "refs/heads/main", "vars.PIPELINE_PUBLISH_ENABLED": "true"}) is False
+
+
+def test_the_prepared_watchdog_schedule_parses_when_switched_on_and_stands_down_when_publication_is_off():
+    doc = yaml.safe_load(switched_on("pipeline-watchdog.yml"))
+    crons = [c["cron"] for c in triggers(doc)["schedule"]]
+    assert len(crons) == 1 and crons[0].split()[0] not in ("0", "00") and doc["permissions"] == {"contents": "read"}
+    condition = doc["jobs"]["watchdog"]["if"]
+    assert gate(condition, **{"github.event_name": "schedule", "vars.PIPELINE_PUBLISH_ENABLED": "true"}) is True
+    assert gate(condition, **{"github.event_name": "schedule", "vars.PIPELINE_PUBLISH_ENABLED": ""}) is False       # a deliberate stop raises no false alarm
+    assert gate(condition, **{"github.event_name": "workflow_dispatch", "vars.PIPELINE_PUBLISH_ENABLED": ""}) is True   # a manual check always works
+    assert "--max-age-hours 36" in steps(doc, "watchdog")[-1]["run"]
+
+
+def test_the_watchdog_limit_covers_the_worst_expected_scheduling_delay():
+    """Two runs a day (12 h apart); GitHub delays of up to about 12 h were observed. One dropped run plus one delayed run gives a gap of 12 + 12 + 12 = 36 h."""
+    runs_per_day, observed_delay_h = 2, 11.6
+    gap_with_one_drop = 24 / runs_per_day * 2 + observed_delay_h
+    limit = int(re.search(r"--max-age-hours (\d+)", text("pipeline-watchdog.yml")).group(1))
+    assert limit >= 24 / runs_per_day * 2 + 12 and gap_with_one_drop <= limit + 0.5
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pipeline_cloud", ROOT / "scripts" / "pipeline_cloud.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.__doc__ and "36.0" in (ROOT / "scripts" / "pipeline_cloud.py").read_text()
 
 
 def test_concurrency_is_serialised_and_never_cancels_a_publication_half_way():

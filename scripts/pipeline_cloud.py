@@ -254,7 +254,7 @@ def main() -> None:
             p.add_argument("--repo-dir", type=Path, default=ROOT)
             p.add_argument("--evidence-dir", type=Path, required=True)
         if name == "watchdog":
-            p.add_argument("--max-age-hours", type=float, default=30.0)
+            p.add_argument("--max-age-hours", type=float, default=36.0)
     args = parser.parse_args()
     sys.exit({"run": cmd_run, "bootstrap": cmd_bootstrap, "bootstrap-local": cmd_bootstrap_local, "watchdog": cmd_watchdog}[args.command](args))
 

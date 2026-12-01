@@ -1,9 +1,11 @@
 # Watchdog: reads the heartbeat on the status branch and FAILS (so GitHub notifies you) if there has been no successful pipeline run recently.
-# Read-only. Manual only until the owner enables the schedule (see docs/M2_CLOUD.md).
+# Read-only. Manual only until the owner enables the schedule (see docs/M2_OPERATIONS.md). A scheduled watchdog is skipped while the publication kill switch is off
+# (PIPELINE_PUBLISH_ENABLED is not "true"), so a deliberate stop does not raise a false alarm; a manual run always works.
 name: M2 pipeline watchdog
 
 on:
   workflow_dispatch:
+  # PREPARED, NOT ACTIVE (once a day, UTC, odd minute). To activate: remove the leading "# " from the two lines below and push.
   # schedule:
   #   - cron: "23 9 * * *"
 
@@ -16,6 +18,7 @@ concurrency:
 
 jobs:
   watchdog:
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.PIPELINE_PUBLISH_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,4 +38,4 @@ jobs:
       - name: Check the heartbeat
         env:
           PIPELINE_GIT_TOKEN: ${{ github.token }}
-        run: python scripts/pipeline_cloud.py watchdog --max-age-hours 30
+        run: python scripts/pipeline_cloud.py watchdog --max-age-hours 36

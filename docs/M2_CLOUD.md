@@ -77,7 +77,7 @@ Raw evidence and credentials are never on `main` (`evidence/` and `.streamlit/se
   the real evidence store (2 tests: ledger seed, shadow replay), the local data branch (2 tests: real-ledger annual check, real statement pages), and 1 thread race test that the git target covers with separate clones.
   Locally the same suite gives 666 passed, 1 skipped (the 4 extra pass because the evidence and data branch exist on the Mac). This is the first proof that the suite passes on Python 3.12.
 * The **data branch is NOT on GitHub** (`data/m2-ledger-engineering-v1` exists only locally), the **status branch does not exist**, and no pipeline run has happened on GitHub. The seed has been bootstrapped LOCALLY (see the manual steps).
-* The weekly M0 spike workflow has now run on its schedule once and succeeded, but GitHub started it **about 11.6 hours late** (scheduled 05:17 UTC Monday, started 16:53 UTC). Daily runs can therefore be late; the watchdog's 30-hour limit tolerates one such delay, not two.
+* The weekly M0 spike workflow has now run on its schedule once and succeeded, but GitHub started it **about 11.6 hours late** (scheduled 05:17 UTC Monday, started 16:53 UTC). Daily runs can therefore be late; the watchdog limit is now 36 hours with two runs a day (see docs/M2_OPERATIONS.md).
 
 ## Manual steps to test on GitHub (in this order; DONE marks what has been done)
 
@@ -111,7 +111,7 @@ ONE atomic push: GitHub never sees the branch without its evidence, and the bran
 | Preflight failed: evidence or tree fails its fingerprint | the branch is damaged | stop; do not run; restore the branch from your local data branch / evidence backups and investigate |
 | `STOPPED: this run is on source version X but must run Y` | the workflow ran a different commit than expected | normally impossible; check the run's commit |
 | Run unhealthy (red) but "gate" lists a company | that company needs attention (stale revenue, failed poll, unverifiable statement) | read the job summary; a documented quarantine entry (with rationale and review date) is the only way to accept it |
-| Watchdog red | no successful run in 30 hours | open the last pipeline run |
+| Watchdog red | no successful run in 36 hours | open the last pipeline run |
 | `LEASE_LOST` | another writer (or a person's commit) moved the branch | nothing was lost; the next run continues; look at who committed |
 
 ## Rehearsal results (2026-11-30; a local bare repository stood in for GitHub; the real SEC and the real evidence were used)
