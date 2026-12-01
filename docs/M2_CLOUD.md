@@ -76,28 +76,32 @@ Raw evidence and credentials are never on `main` (`evidence/` and `.streamlit/se
 * **CI passed** (run #1 on `c7c1313`): CPython **3.12.16**, hash-verified install, **662 passed, 5 skipped**, 4 m 8 s. The 5 skips are all expected and all need things that are deliberately NOT on GitHub:
   the real evidence store (2 tests: ledger seed, shadow replay), the local data branch (2 tests: real-ledger annual check, real statement pages), and 1 thread race test that the git target covers with separate clones.
   Locally the same suite gives 666 passed, 1 skipped (the 4 extra pass because the evidence and data branch exist on the Mac). This is the first proof that the suite passes on Python 3.12.
-* The **data branch is NOT on GitHub** (`data/m2-ledger-engineering-v1` exists only locally, at `e1cb949`), the **status branch does not exist**, and the cloud pipeline has **not been bootstrapped**. No pipeline run has happened on GitHub.
+* The **data branch is NOT on GitHub** (`data/m2-ledger-engineering-v1` exists only locally), the **status branch does not exist**, and no pipeline run has happened on GitHub. The seed has been bootstrapped LOCALLY (see the manual steps).
 * The weekly M0 spike workflow has now run on its schedule once and succeeded, but GitHub started it **about 11.6 hours late** (scheduled 05:17 UTC Monday, started 16:53 UTC). Daily runs can therefore be late; the watchdog's 30-hour limit tolerates one such delay, not two.
 
-## Manual steps to test on GitHub (in this order; steps marked DONE have been done)
+## Manual steps to test on GitHub (in this order; DONE marks what has been done)
 
-1. **DONE** - Push `main` (workflows and code). **CI** ran on Python 3.12.16 and is green.
-2. **Push the data branch**: `git push origin data/m2-ledger-engineering-v1`.
-3. **Add the repository secret** `SEC_USER_AGENT` (Settings → Secrets and variables → Actions → New repository secret), in the form `MultibaggerHunter your-email@example.com` (the same value the M0 spike uses).
-4. **Settings → Actions → General → Workflow permissions**: choose "Read repository contents and packages permissions". The jobs ask for what they need.
-5. **Protect the two branches** (Settings → Rules → New branch ruleset, target `data/m2-ledger-engineering-v1` and `status/m2-pipeline`): block force pushes and deletions; do NOT require pull requests (the pipeline pushes directly). 
-6. **Bootstrap, once, from your Mac** (publishes the seed ledger and the 284 evidence files it refers to, about 24 MB, to the data branch; no SEC requests. The other ~3,350 files in your local `evidence/` are M1 universe-draw evidence: they are not needed by the ledger, stay local, and stay in your two backups). It uses the same GitHub login that pushed `main` (the macOS keychain credential helper; nothing is asked interactively, and nothing is stored by the script). The GitHub CLI (`gh`) is not installed here, so no token is needed or created:
-   ```bash
-   .venv/bin/python scripts/pipeline_cloud.py bootstrap --remote https://github.com/<owner>/<repo>.git \
-     --ledger-dir <checkout of the data branch>/data/ledger_engineering_v1 --evidence-dir evidence --annual-dir <checkout of the data branch>/data/annual_engineering_v1
-   ```
-   (`<checkout of the data branch>`: `git worktree add ../mh-data data/m2-ledger-engineering-v1`.)
-7. **Dry run**: Actions → "M2 pipeline" → Run workflow → mode `dry-run`. It polls the SEC (about 105 requests), runs every gate, writes nothing. Read the job summary: outcome, gate, requests.
-8. **Only if the dry run is clean**: Settings → Secrets and variables → Actions → Variables → New repository variable `PIPELINE_PUBLISH_ENABLED` = `true`; run the workflow once by hand with mode `publish`.
-   Check: the data branch has a new `verified/` record and updated `data/annual_engineering_v1/`; the status branch has `heartbeat.json`.
-9. **Production schedule (later, your decision)**: uncomment the `schedule:` block in `pipeline.yml` (and in `pipeline-watchdog.yml`) and push. Until then nothing runs by itself.
-10. **Data-only viewer test**: locally, `DATA_SOURCE=<checkout of the data branch> .venv/bin/streamlit run data_app/streamlit_app.py`. On Streamlit Community Cloud create a NEW app (repository, branch `main`, main file
+Why the bootstrap is now local: this Mac has no GitHub login that the command line can use (GitHub Desktop keeps its own), so nothing here asks for a token. The seed checkpoint and ALL the
+evidence it needs were committed onto the LOCAL data branch with `scripts/pipeline_cloud.py bootstrap-local` (no network, no credentials; verified; never a verified pointer). Publishing that branch is
+ONE atomic push: GitHub never sees the branch without its evidence, and the branch carries no `verified/` record and no `PUBLICATION.json`, so nothing can appear as a verified dataset.
+
+1. **DONE** - `main` was pushed and **CI** ran on Python 3.12.16 and is green (662 passed, 5 skipped).
+2. **DONE** - the offline bootstrap: local data branch at `628571b` holds checkpoint 1 and the 284 evidence files (all fingerprints re-checked), no verified pointer.
+3. **Push `main` again with GitHub Desktop** (it has later local commits: the git-login fix and `bootstrap-local`). Current Branch = `main` → Push origin. CI runs again by itself.
+4. **Publish the data branch with GitHub Desktop**: Current Branch → choose `data/m2-ledger-engineering-v1` → **Publish branch**. Before you click, open the *Changes* tab: it must show **0 changed files**
+   (the branch has its own `.gitignore`, so your raw evidence, `.streamlit/secrets.toml`, `.sec_cache/` and `reports/` stay hidden). If it lists anything, stop and tell me. Afterwards switch back to `main`
+   (Current Branch → `main`): switching branches swaps the files in the folder, and your ignored/untracked local files stay as they are.
+5. **SEC_USER_AGENT: nothing to do.** The M0 spike already uses it and its scheduled run succeeded on 2026-11-30 (the spike stops with an error if the secret is missing or has no contact e-mail). The pipeline workflows read the same secret name.
+6. **Settings → Actions → General → Workflow permissions**: choose "Read repository contents and packages permissions". The jobs ask for what they need.
+7. **Protect the data and status branches** (Settings → Rules → New branch ruleset; target patterns `data/m2-ledger-engineering-v1` and `status/**`): block force pushes and deletions; do NOT require pull requests (the pipeline pushes directly).
+   Do this right after step 4. (The status branch does not exist yet; the pattern covers it when the first publish run creates it.)
+8. **Dry run**: Actions → "M2 pipeline" → Run workflow → mode `dry-run`. It polls the SEC (about 105 requests), runs every gate, writes nothing. Read the job summary: outcome, gate, requests.
+9. **Only if the dry run is clean**: Settings → Secrets and variables → Actions → Variables → New repository variable `PIPELINE_PUBLISH_ENABLED` = `true`; run the workflow once by hand with mode `publish`.
+   Check: the data branch has a new `pipeline/verified/` record and updated `data/annual_engineering_v1/` and `data/PUBLICATION.json`; the status branch has `heartbeat.json`.
+10. **Production schedule (later, your decision)**: uncomment the `schedule:` block in `pipeline.yml` (and in `pipeline-watchdog.yml`) and push. Until then nothing runs by itself.
+11. **Data-only viewer test**: locally, `DATA_SOURCE=<a checkout of the data branch> .venv/bin/streamlit run data_app/streamlit_app.py`. On Streamlit Community Cloud create a NEW app (repository, branch `main`, main file
     `data_app/streamlit_app.py`) and add the secret `DATA_SOURCE = "https://raw.githubusercontent.com/<owner>/<repo>/data/m2-ledger-engineering-v1"`. The production app is not modified.
+    Before step 9 the viewer shows the dataset with a red "NOT A VERIFIED PUBLICATION" banner (there is no `PUBLICATION.json` yet).
 
 ## If something goes wrong
 
