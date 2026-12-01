@@ -1,0 +1,16 @@
+{
+ "checkpoint_version": 2,
+ "details": {
+  "code_commit": "e0b8e4e",
+  "dataset": {
+   "annual.csv": "89d354ffa95c29bdfbbc73f8a5373a5dcebc7aa5864e56a5b0c352bb3c7f486b",
+   "issues.csv": "ac0cad483a330e4803d5455c672ed4ab5aee290186def609a28dcc4a8d9c0fa2"
+  },
+  "outcome": "NO_CHANGE_OK",
+  "run_id": "publish-20261201T152429Z"
+ },
+ "lease_version": 4,
+ "run_id": "publish-20261201T152429Z",
+ "verified_utc": "2026-12-01T15:25:29Z",
+ "version": 1
+}

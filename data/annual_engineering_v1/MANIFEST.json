@@ -1,11 +1,11 @@
 {
- "as_of_utc": "2026-11-29T23:50:00Z",
+ "as_of_utc": "2026-12-01T15:25:28Z",
  "basis": "acceptance",
  "basis_meaning": "a fact is visible once its filing was ACCEPTED (acceptance time), versions first seen after the seed are never visible before they were observed",
- "built_utc": "2026-11-30T00:40:01Z",
+ "built_utc": "2026-12-01T15:25:29Z",
  "code": {
-  "code_commit": "73bbba7",
-  "data_dirty": "true",
+  "code_commit": "e0b8e4e",
+  "data_dirty": "false",
   "dirty_basis": "source_files_only",
   "source_dirty": "false",
   "source_dirty_paths": ""
@@ -13,10 +13,10 @@
  "companies": 100,
  "companies_with_issues": 0,
  "environment": {
-  "packages": 45,
-  "platform": "macOS-27.2.1-arm64-arm-64bit",
-  "python": "3.9.6",
-  "sha256": "33e15273479ce41bbf701c7dac95cab89f20c676142e8182b990542816098bc2"
+  "packages": 12,
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+  "python": "3.12.16",
+  "sha256": "8506943e662ee3cdb470beaf830f4a5d82625243f8643962673f18aa2088b9ea"
  },
  "excluded_facts_without_acceptance_time": 499,
  "format": "annual_dataset v1",
@@ -42,7 +42,7 @@
  "outputs": {
   "annual.csv": "89d354ffa95c29bdfbbc73f8a5373a5dcebc7aa5864e56a5b0c352bb3c7f486b",
   "issues.csv": "ac0cad483a330e4803d5455c672ed4ab5aee290186def609a28dcc4a8d9c0fa2",
-  "quality.csv": "556a8fe0775a484adcf5b34149ebd3d4ae81d6b1ea3db3b2a8b25dc4383858a7"
+  "quality.csv": "76f17b27b7ee7edb3163c571001b853cbb1b80c265a784cc5ff51fdb1e5492ff"
  },
  "revenue_code_counts": {
   "AMBIGUOUS": 41,
