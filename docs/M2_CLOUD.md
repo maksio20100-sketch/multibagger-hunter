@@ -131,6 +131,36 @@ Source: clean `main` at `73bbba7` (the workflow's `--expect-commit` check passed
 silently skipped every evidence file, while the leftover ignored files in the working folder made the local checks pass. Now commits use `git add -A -f`, sync removes ignored files too, and
 `verify_remote_evidence` reads each file from git's objects as the REMOTE has it. The branch was also made data-only (its inherited source tree removed from the head; it stays in history).
 
+## M2.5: independent verification of the real remote (2026-12-01, after the first GitHub publication)
+
+Done on FRESH clones of the data, status and main branches made straight from GitHub (no local leftovers), plus the GitHub API's record of the runs. Remote state checked:
+data branch `c31e3e4`, status branch `d193546`, main `e0b8e4e`. Runs: M2 pipeline #1 dry-run, #2 dry-run, #3 publish (all success; #2 and #3 were serialised by the concurrency group), watchdog #1 success.
+
+| What | Result |
+|---|---|
+| history of the data branch | 37 commits in one straight line, no merges, every pre-publication commit still present (nothing rewritten), the pipeline's 10 commits all by the pipeline identity |
+| leases | 5 versions (bootstrap acquire/release; publish run acquire, renew, release), consecutive, each added by a commit naming its holder, no overlap, last one released |
+| evidence | 298 files (284 bootstrap + 14 changed filing lists polled by run #3), every one re-hashes to its own SHA-256; re-read from the remote's own git objects by the project code too; all named by the checkpoint |
+| checkpoints and trees | 2 checkpoints; the latest and the verified checkpoint's trees present, every file matches its recorded size and SHA-256; tree fingerprints recompute; the ledger restored from the checkpoint matches its fingerprint |
+| verified pointer | one record, written by the holder of lease 4 for run `publish-20261201T152429Z`, pointing at checkpoint 2; the PUBLISHED ledger (409 files) is byte-identical to the verified tree; `PUBLICATION.json`, the record and the manifest agree |
+| dataset | manifest hashes correct; ledger fingerprint recomputed independently; policy fingerprint equals the policy file at the source commit; built from a clean source tree; **rebuilt from the published ledger with the source at `e0b8e4e` it is byte-identical** (annual, quality, issues); 1,413 rows recomputed from raw company facts, the 2 statement-only rows confirmed, no issues |
+| transaction history | 101 journal transactions, all committed, none open; the checkpoint record agrees; the project's history verification agrees |
+| status branch | 3 commits, linear, pipeline identity; heartbeat and history agree with the verified record and the GitHub job window (run id, source commit, `NO_CHANGE_OK`, 100 polled, 0 failures, 105 requests, gate passed, verified version 1); only allow-listed fields |
+| watchdog | success on GitHub after the last heartbeat; recomputed verdict OK (about 7 minutes since the last success against a 30-hour limit) |
+| source commit | GitHub ran `e0b8e4e` on `main` for the publish run; the verified record, manifest and heartbeat all name it; it is in main's history |
+| secrets | 922 published text files scanned: no credential-like text, no e-mail address |
+| live SEC cross-check | 20 companies (the 14 whose filing list changed since the seed + 6 random): 81 periodic filings since 2026-01-01 at the SEC, **0 missing** from the published ledger |
+| branch protection | the data and status branches report `protected: true` (ruleset "M2 Pipeline Protection" active); `main` is not protected |
+| checker strength | the checker catches 11 of 11 deliberate corruptions of copies (a flipped evidence byte, an edited ledger file, an edited dataset, a wrong publication record, an unreleased lease, a damaged tree file, a wrong verified fingerprint, a planted credential, a planted e-mail address, a wrong heartbeat commit, an extra heartbeat field) |
+
+**Findings and what was done.**
+1. *The published dataset folder has no README* (genuine, minor): the pipeline replaces `data/annual_engineering_v1` as a whole, which dropped the README that had been committed beside it. The manifest still carries every disclaimer. Fixed in code
+   (`annual_dataset.build_dataset` now writes a static README into every build; regression test), commit `626f98c` on `main`; it reaches the remote with the next push of `main` and the next publication. Nothing on the remote was edited by hand.
+2. *`LEDGER_CHECKPOINT.json` is not in the published ledger* (by design, not a defect): it is a derived summary that the pipeline regenerates and does not fingerprint; the seed publication had it, the verified publication does not. The checkpoint record carries the committed-transaction count instead.
+3. The status branch's first commit says "Start the data branch" (cosmetic; the code now says "Start the status/m2-pipeline branch"; history is not rewritten).
+
+**Remaining limitations (M2.5).** The remote cannot be checked for settings that need sign-in: the default workflow permission, the repository variable, the secret (the successful runs show they work). `main` is unprotected. One publish run so far, so lease takeover, concurrent-writer and runner-loss recovery were proven by tests and the rehearsal, not by a real fault on GitHub. Python 3.12 is proven by CI (CPython 3.12.16).
+
 ## Known limitations (tracked)
 
 * Python 3.12 is proven only once CI has run on GitHub (not available on this Mac; the suite passes on 3.9 here).
