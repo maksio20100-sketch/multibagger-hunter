@@ -139,6 +139,9 @@ def seed_ledger(universe: ActiveUniverse, evidence: List[CompanyEvidence], ledge
     scope = scope or ledger_scope.M2
     ledger_dir = Path(ledger_dir)
     prov = prov or provenance.Provenance()
+    existing_scope = ledger_dir / SCOPE_FILE
+    if existing_scope.exists() and json.loads(existing_scope.read_text(encoding="utf-8")).get("scope_sha256") != scope.sha256():
+        raise SeedError("this ledger folder was started under a different scope; refusing to mix scopes")   # checked BEFORE anything else, even for a finished seed
     if (ledger_dir / "snapshots.csv").exists() and ledger.read_csv(ledger_dir / "snapshots.csv") and not existing_seed_id(ledger_dir):
         return {"status": "already_seeded", "captured": 0}
     started = now()

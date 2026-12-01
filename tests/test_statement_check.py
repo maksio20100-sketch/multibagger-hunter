@@ -310,3 +310,43 @@ def test_unrelated_segments_are_all_added_and_none_is_dropped():
             ("srt_ProductOrServiceAxis=c", "Gamma", []), ("us-gaap_Revenues", "r", ["5", "5", "5"])]
     revenue = SC.read_revenue(SC.parse_statement(r_page(rows)))
     assert revenue.value_usd == 95_000 and all(line["treatment"] == "ADDED" for line in revenue.lines)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Quarterly statements (10-Q): the 3-month columns, never the year-to-date ones (M3.5)
+# ---------------------------------------------------------------------------------------------------------------
+def r_page_groups(rows, groups, title="CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS - USD ($) $ in Thousands"):
+    """a 10-Q-style page: several column groups, for example 3 Months Ended (two dates) and 9 Months Ended (two dates)"""
+    head = [f'<html><body><table class="report"><tr><th class="tl" rowspan="2"><div><strong>{title}</strong></div></th>']
+    head += [f'<th class="th" colspan="{len(dates)}">{name}</th>' for name, dates in groups] + ["</tr><tr>"]
+    head += [f'<th class="th"><div>{d}</div></th>' for _, dates in groups for d in dates] + ["</tr>"]
+    for i, (defref, label, values) in enumerate(rows):
+        head.append(f'<tr class="re"><td class="pl"><a class="a" href="javascript:void(0);" onclick="Show.showAR( this, \'defref_{defref}\', window );">{label}</a></td>'
+                    + "".join(f'<td class="nump">{v}<span></span></td>' for v in values) + "</tr>")
+    head.append("</table>" + " " * 1200 + "</body></html>")
+    return "".join(head).encode()
+
+
+def tenq_page():
+    return r_page_groups([("us-gaap_Revenues", "Total revenues", ["1,200", "1,100", "3,500", "3,100"])],
+                         [("3 Months Ended", ["Sep. 30, 2026", "Sep. 30, 2025"]), ("9 Months Ended", ["Sep. 30, 2026", "Sep. 30, 2025"])])
+
+
+def test_a_10q_statement_gives_the_three_month_revenue_not_the_nine_month_figure():
+    statement = SC.parse_statement(tenq_page())
+    q = SC.read_revenue(statement, period="quarter")
+    assert (q.status, q.value_usd, q.period_end) == (SC.STATEMENT_ROW, 1_200_000, "2026-09-30")
+    assert SC.read_revenue(statement).status == SC.NO_ANNUAL_COLUMN                       # asking for an annual figure from a 10-Q finds none: never the 9-month number
+
+
+def test_a_10k_page_has_no_quarter_column_and_the_default_stays_annual():
+    page = r_page([("us-gaap_Revenues", "Total revenues", ["100", "90", "80"])])
+    assert SC.read_revenue(SC.parse_statement(page), "quarter").status == SC.NO_ANNUAL_COLUMN
+    assert SC.read_revenue(SC.parse_statement(page)).value_usd == 100_000
+
+
+def test_check_filing_can_verify_a_10q_with_its_three_month_column(tmp_path):
+    base10q = "https://www.sec.gov/Archives/edgar/data/833079/000083307926000099"
+    net = Net({base10q + "/FilingSummary.xml": summary_xml(("CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS", "Statements", "R4.htm")), base10q + "/R4.htm": tenq_page()})
+    result = SC.check_filing(collector(tmp_path, net), 833079, "0000833079-26-000099", period="quarter")
+    assert result.status == SC.STATEMENT_ROW and result.revenue.value_usd == 1_200_000 and len(net.calls) == 2

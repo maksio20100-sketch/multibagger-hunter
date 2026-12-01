@@ -1,0 +1,15 @@
+{
+  "policy_id": "FP-2",
+  "note": "Quarterly freshness (M3, docs/M3_METHODOLOGY.md section 6). Engineering defaults; revisit before M5.",
+  "required_metrics": ["revenue"],
+  "max_filing_gap_days": 150,
+  "lag_grace_days": 14,
+  "statutory_days_10q": 45,
+  "statutory_days_10k": 90,
+  "nt_extension_days_10q": 5,
+  "nt_extension_days_10k": 15,
+  "deadline_slack_days": 3,
+  "default_period_days": 91,
+  "blocking_window_days": 150,
+  "rationale": "The longest legitimate gap between two periodic filings is about 142 days (a Q3 10-Q filed 40 days after quarter end to a 10-K filed 90 days after the year end), so a company whose last periodic filing is older than 150 days is stale. An expected periodic filing is overdue only after the most lenient statutory deadline (45 days for a 10-Q, 90 for a 10-K, plus an NT extension and 3 days of slack), counted from the company's own fiscal calendar. A filing accepted more than 14 days ago must already be in the SEC company facts. Gaps in filings older than 150 days are recorded as information and never block."
+}

@@ -69,6 +69,8 @@ class CompanyQuarterly:
     checks: List[Dict[str, str]]
     unclassified: int
     excluded_units: int
+    revenue_status: Dict[date, str] = field(default_factory=dict)   # period end -> OK | the reason the required metric is not settled for that period
+    fy_revenue: Dict[date, float] = field(default_factory=dict)     # fiscal year end -> consolidated annual revenue (for comparing with a 10-K income statement)
 
 
 def trace(role: str, f: Fact) -> Dict[str, Any]:
@@ -548,7 +550,34 @@ class Builder:
             for year in self.calendar.years:
                 self.ttm(name, year, self._quarter_rows.get(name, {}))
         self.cover_shares()
-        return CompanyQuarterly(self.view.cik10, self.ticker, self.calendar, self.rows, self.ttm_rows, self.checks, self.unclassified, self.excluded_units)
+        status = self._revenue_status()
+        fy = {}
+        for year in self.calendar.years:
+            fact, _ = self.revenue_fact(self.year_pids(year)["FY"])
+            if fact is not None and year.closed:
+                fy[year.end] = fact.value
+        return CompanyQuarterly(self.view.cik10, self.ticker, self.calendar, self.rows, self.ttm_rows, self.checks, self.unclassified, self.excluded_units, status, fy)
+
+    def _revenue_status(self) -> Dict[date, str]:
+        """For each period end of the calendar: is the required metric (revenue) settled for the filing of that period, and if not, why."""
+        out: Dict[date, str] = {}
+        quarters = getattr(self, "_quarter_rows", {}).get(MM.REVENUE, {})
+        for year in self.calendar.years:
+            p = self.year_pids(year)
+            for slot in (1, 2, 3, 4):
+                end = year.end_of(slot)
+                if end is None or (slot == 4 and not year.closed):
+                    continue
+                pid = p["FY"] if slot == 4 else p[f"Q{slot}"]
+                fact, code = self.revenue_fact(pid)
+                row = quarters.get((year.end, slot))
+                if slot < 4 and row is not None and row.value is not None:
+                    out[end] = "TOTAL_REVENUES_CONCEPT" if code == "TOTAL_REVENUES_CONCEPT" and fact is not None else "OK"
+                elif fact is not None:
+                    out[end] = "TOTAL_REVENUES_CONCEPT" if code == "TOTAL_REVENUES_CONCEPT" else "OK"
+                else:
+                    out[end] = code if code in ("AMBIGUOUS", "COMPONENT_ONLY", "NOT_REPORTED") else (row.code if row is not None else code)
+        return out
 
     _quarter_rows: Dict[str, Dict[Tuple[date, int], Row]]
 

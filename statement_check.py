@@ -32,6 +32,7 @@ REVENUE_CONCEPTS = (
 )
 TOTAL_LABEL = re.compile(r"^(total\s+(net\s+)?(operating\s+)?(revenues?|sales)|net\s+(revenues?|sales)|(revenues?|sales)(,\s*net)?|total\s+revenues?\s+and\s+other.*)\s*$", re.I)
 ANNUAL_GROUP = re.compile(r"(12 Months|52 Weeks|53 Weeks|1 Year|Year) Ended", re.I)
+QUARTER_GROUP = re.compile(r"(3 Months|Three Months|13 Weeks|12 Weeks|14 Weeks) Ended", re.I)
 
 OK_STATUSES = ("STATEMENT_ROW", "DERIVED_SEGMENT_SUM")
 STATEMENT_ROW, DERIVED_SEGMENT_SUM, AMBIGUOUS, NOT_FOUND, NO_ANNUAL_COLUMN, NOT_USD = (
@@ -88,6 +89,7 @@ class Statement:
     column_dates: List[Optional[date]]   # one per value column
     column_annual: List[bool]
     rows: List[Row] = field(default_factory=list)
+    column_quarter: List[bool] = field(default_factory=list)
 
 
 class _TableParser(HTMLParser):
@@ -163,7 +165,7 @@ def parse_statement(html: bytes) -> Optional[Statement]:
     groups = (groups + [""] * n)[:n]
     scale_match = re.search(r"\$ in (Thousands|Millions|Billions)", title, re.I)
     scale = {"thousands": 1_000, "millions": 1_000_000, "billions": 1_000_000_000}[scale_match.group(1).lower()] if scale_match else 1
-    statement = Statement(title, "USD" in title.upper(), scale, dates, [bool(ANNUAL_GROUP.search(g)) for g in groups])
+    statement = Statement(title, "USD" in title.upper(), scale, dates, [bool(ANNUAL_GROUP.search(g)) for g in groups], column_quarter=[bool(QUARTER_GROUP.search(g)) for g in groups])
     dimensional, member = False, ""
     for r in rows[2:]:
         label = next((c for c in r if c["tag"] == "td" and "pl" in c["cls"].split()), None) or (r[0] if r else None)
@@ -204,12 +206,14 @@ def _is_revenue(row: Row) -> bool:
     return _concept(row.defref) in REVENUE_CONCEPTS
 
 
-def read_revenue(statement: Statement) -> StatementRevenue:
+def read_revenue(statement: Statement, period: str = "annual") -> StatementRevenue:
+    """The consolidated revenue of the NEWEST column of the requested kind: `annual` = the 12-month columns of a 10-K, `quarter` = the 3-month columns of a 10-Q."""
     if not statement.currency_ok:
         return StatementRevenue(NOT_USD, detail=statement.title[:80])
-    annual = [i for i, ok in enumerate(statement.column_annual) if ok and statement.column_dates[i]]
+    flags = statement.column_quarter if period == "quarter" else statement.column_annual
+    annual = [i for i, ok in enumerate(flags) if ok and statement.column_dates[i]]
     if not annual:
-        return StatementRevenue(NO_ANNUAL_COLUMN, detail="no 12-month column with a readable date")
+        return StatementRevenue(NO_ANNUAL_COLUMN, detail=f"no {'3' if period == 'quarter' else '12'}-month column with a readable date")
     col = max(annual, key=lambda i: statement.column_dates[i])
     period = statement.column_dates[col].isoformat()
     usd = lambda v: None if v is None else v * statement.scale  # noqa: E731
@@ -284,7 +288,7 @@ class CheckResult:
     detail: str = ""
 
 
-def check_filing(collector: Any, cik: int, accession: str) -> CheckResult:
+def check_filing(collector: Any, cik: int, accession: str, period: str = "annual") -> CheckResult:
     """At most TWO requests: FilingSummary.xml and the income-statement page. Both are kept as evidence. Requests are never made for a page that
     could not be identified (no request for "None")."""
     import sec_fetch
@@ -305,7 +309,7 @@ def check_filing(collector: Any, cik: int, accession: str) -> CheckResult:
     statement = parse_statement(fetched.content)
     if statement is None:
         return CheckResult(cik10, accession, "UNREADABLE", page=page, page_name=name, detail="the page has no readable statement table")
-    revenue = read_revenue(statement)
+    revenue = read_revenue(statement, period)
     import hashlib
     return CheckResult(cik10, accession, revenue.status, revenue, page, name, hashlib.sha256(summary.content).hexdigest(),
                        hashlib.sha256(fetched.content).hexdigest(), revenue.detail)

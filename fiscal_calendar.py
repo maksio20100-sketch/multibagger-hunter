@@ -120,6 +120,19 @@ def _report_dates(view: AE.CompanyView, prefix: str, exclude_amendments: bool = 
     return sorted(out)
 
 
+def expected_year_end(closed_years: List[FiscalYear]) -> date:
+    """Where an OPEN fiscal year will end: the same month and day next year when the company's year ends have kept one calendar date, otherwise (a 52/53-week
+    calendar) 52 weeks after the last year end. An estimate used only for labelling an open year and for the next expected filing; it is never used as an identity."""
+    last = closed_years[-1]
+    same_date = len(closed_years) < 2 or (closed_years[-2].end.month, closed_years[-2].end.day) == (last.end.month, last.end.day)
+    if same_date:
+        try:
+            return last.end.replace(year=last.end.year + 1)
+        except ValueError:                                   # 29 February
+            return date(last.end.year + 1, 2, 28)
+    return last.end + timedelta(days=364)
+
+
 def build_calendar(view: AE.CompanyView) -> Calendar:
     flags: List[str] = []
     k_dates, q_dates = _report_dates(view, "10-K"), _report_dates(view, "10-Q")
@@ -147,8 +160,7 @@ def build_calendar(view: AE.CompanyView) -> Calendar:
         last = years[-1]
         after = [q for q in q_dates if q > last.end + timedelta(days=DATE_TOLERANCE)]
         if after:
-            length = (last.end - last.start).days + 1
-            years.append(FiscalYear(last.end + timedelta(days=1), last.end + timedelta(days=length), False))
+            years.append(FiscalYear(last.end + timedelta(days=1), expected_year_end(years), False))
     ambiguous: List[date] = []
     for year in years:
         length = ((year.end - year.start).days + 1) / 4.0
