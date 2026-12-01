@@ -1,0 +1,40 @@
+{
+ "annual_dataset": {
+  "as_of_utc": "2026-12-01T15:25:28Z",
+  "basis": "acceptance",
+  "companies": 100,
+  "folder": "data/annual_engineering_v1",
+  "freshness_policy_sha256": "0e9550865d0ec8055a5af2ba46171cff15de51cab82240bc30ecbb903c4fd1bc",
+  "rows": 1413,
+  "sha256": {
+   "MANIFEST.json": "51f7739214f325b79e19db028852ad4a69f9e538c87ed27cf91a08ff40d785b0",
+   "annual.csv": "89d354ffa95c29bdfbbc73f8a5373a5dcebc7aa5864e56a5b0c352bb3c7f486b",
+   "issues.csv": "ac0cad483a330e4803d5455c672ed4ab5aee290186def609a28dcc4a8d9c0fa2",
+   "quality.csv": "76f17b27b7ee7edb3163c571001b853cbb1b80c265a784cc5ff51fdb1e5492ff",
+   "statement_checks.csv": "1b1437e38ee63e37ef007df8bb4c8f48a1c267ba6ed83445ecb8c7d1935ad9f5"
+  },
+  "statement_checks_sha256": "1b1437e38ee63e37ef007df8bb4c8f48a1c267ba6ed83445ecb8c7d1935ad9f5"
+ },
+ "data_branch": "data/m2-ledger-engineering-v1",
+ "data_branch_head": "c31e3e424471b618b6dfd57ca143b4949a4dc212",
+ "ledger": {
+  "committed_transactions": 101,
+  "evidence_files_named_by_checkpoint": 298,
+  "folder": "data/ledger_engineering_v1",
+  "scope_id": "m2-scope-1",
+  "scope_sha256": "2a180466b7af9128c3f43d62269ed2c99f287604417df8dc2884beb51461d35c",
+  "seed_snapshot_id": "20261129T225528Z",
+  "tree_sha256_checkpoint": "88393fe1d6efaf821f10b5ccb69eed091072fc7830db68640a3b8465073eb6f8",
+  "tree_sha256_dataset_fingerprint": "c5de33a8ab64b2ef81a4a73550e8f89c29ff862ac2883e9b17b319ae8b3b0dda"
+ },
+ "purpose": "The exact M2 state that the M3 annual-regression comparison is made against. The M2 ledger it describes is FROZEN for this purpose: the baseline is the content of the data branch at the head below, not whatever the live pipeline has written since.",
+ "recorded_utc": "2026-12-02",
+ "regression_acceptance": "annual.csv and issues.csv rebuilt from the M3 ledger at annual_dataset.as_of_utc must be byte-identical to the sha256 values above (quality.csv is compared too; MANIFEST.json differs by construction)",
+ "source_commit": "e0b8e4e",
+ "verified_record": {
+  "checkpoint_version": 2,
+  "run_id": "publish-20261201T152429Z",
+  "verified_utc": "2026-12-01T15:25:29Z",
+  "version": 1
+ }
+}

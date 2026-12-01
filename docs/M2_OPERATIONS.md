@@ -55,7 +55,7 @@ The pipeline is the only writer the data branch expects: its lock is the branch'
 (a pipeline run stops safely with `LEASE_LOST`; a person gets "branch moved, pull first"). **A merge commit must never be made on this branch** (it must stay one straight line; the M2.5 checker flags merges).
 
 * **Now:** the local data branch holds one extra commit (`ebfc322`, the M2.5 checker and its recorded result) on top of the remote head. Publish it **before the schedule is switched on** (no run is in progress while nothing is scheduled and the lease is released), as a plain fast-forward push from GitHub Desktop.
-* **From then on:** put new human-written material on `main` (for example under a `verification/` folder; I will move the three checkers there as part of M3 housekeeping if you agree) or on a branch of its own; do not commit to the data branch while automation is on.
+* **From then on:** put new human-written material on `main` (the independent checkers now live in `verification/` on `main`, see its README; the audited copies and recorded results stay on the data branch unchanged) or on a branch of its own; do not commit to the data branch while automation is on.
 * **If you ever must:** turn the kill switch off first (level 1 above), wait for any run to end, `git fetch`, put your commit on top of the new remote head with a **rebase** (never a merge), push, then turn the switch back on.
 * The checkers are plain files; keeping them in git history on the data branch is enough to preserve them, and nothing the pipeline writes can delete them (it only replaces `data/ledger_engineering_v1`, `data/annual_engineering_v1`, `data/PUBLICATION.json` and its own `pipeline/` folder).
 
