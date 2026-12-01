@@ -1,1 +1,2 @@
 {"code_commit": "e0b8e4e", "event": "STARTED", "mode": "publish", "run_id": "publish-20261201T152429Z", "utc": "2026-12-01T15:24:29Z"}
+{"captured": 0, "code_commit": "e0b8e4e", "event": "FINISHED", "gate_passed": true, "gate_reasons": "", "mode": "publish", "outcome": "NO_CHANGE_OK", "polled": 100, "polls_failed": 0, "requests": 105, "run_id": "publish-20261201T152429Z", "utc": "2026-12-01T15:25:34Z", "verified_version": 1}
