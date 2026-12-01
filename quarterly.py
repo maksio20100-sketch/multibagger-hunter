@@ -439,7 +439,7 @@ class Builder:
         spec = MM.METRICS.get(metric_name)
         if spec is not None and not spec.additive:
             for slot in (1, 2, 3, 4):
-                if year.end_of(slot):
+                if year.end_of(slot) and (year.closed or slot < 4):
                     self.ttm_rows.append(Row(metric_name, FC.PeriodId(FC.Q, year.end, slot), None, "NOT_ADDITIVE", period_end=year.end_of(slot)))
             return
         prior = self.calendar.previous_year(year)

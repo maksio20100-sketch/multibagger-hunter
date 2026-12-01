@@ -431,7 +431,7 @@ def test_cover_page_shares_are_kept_with_their_cover_date():
 
 
 def test_quarters_of_an_open_year_that_are_not_filed_yet_are_not_reported_as_missing():
-    co = company(2023, 2025, open_slots=2)                                                     # FY2026 is open: Q1 and Q2 10-Qs exist
+    co = company((2023, 2024, 2025), open_slots=2)                                                     # FY2026 is open: Q1 and Q2 10-Qs exist
     y = co.open_year
     co.ytd(NI, y, 1, 4 * M); co.ytd(NI, y, 2, 9 * M)
     r = build(co)
