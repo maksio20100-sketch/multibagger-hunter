@@ -11,3 +11,6 @@
 *.pem
 __pycache__/
 *.py[cod]
+/.sec_cache/
+/reports/
+.DS_Store
