@@ -1,0 +1,59 @@
+{
+ "purpose": "Rehearsal of the M3 cloud cutover on a LOCAL bare repository standing in for GitHub, with the REAL SEC. Nothing was pushed to GitHub.",
+ "date_utc": "2026-12-02",
+ "source_commit_of_runs": "33825b2",
+ "setup": {
+  "m2_data_branch": "c31e3e424471b618b6dfd57ca143b4949a4dc212 (the real remote head)",
+  "m2_status_branch": "d193546d5f55a537e906eac7735fc1f7570b334b (the real remote head)",
+  "m3_data_branch_bootstrapped_local": "731d5902280c9a0a536438b2b6b1cea330eaee7d (checkpoint 3, 316 evidence files referenced, 18 newly published, no M3 verified pointer, seed notice present)"
+ },
+ "finding": "the first dry run FAILED the gate: the independent quarterly checker read only the seed's raw documents and could not find values of a filing captured after the seed (TJX 10-Q). The gate worked as designed (nothing published). Checker fixed to read every stored raw document up to the as-of moment (commit 33825b2) with a regression test that fails without the fix.",
+ "runs": [
+  {
+   "step": "m3 dry-run",
+   "outcome": "CHANGES_CAPTURED",
+   "gate_passed": true,
+   "polled": 100,
+   "captured": 1,
+   "requests": 231,
+   "currentness": {
+    "CURRENT": 100
+   },
+   "checkers": "annual and quarterly: no problems",
+   "annual_rows": 1413,
+   "quarterly_rows": 88931,
+   "ttm_rows": 49770,
+   "unreliable_inputs_rows": 2127,
+   "branches_changed": false
+  },
+  {
+   "step": "m3 publish",
+   "gate_passed": true,
+   "requests": 231,
+   "verified_version": 2,
+   "checkpoint_version": 4,
+   "evidence_blobs_on_branch_after": 356,
+   "seed_notice_removed": true,
+   "m3_data_head": "e94e357a2d6414257430f93d4628d6df51bc90d1",
+   "status_branch_created": "status/m3-pipeline 45af262",
+   "m2_branches_changed": false
+  },
+  {
+   "step": "watchdog m3 / m2",
+   "result": "OK / OK"
+  },
+  {
+   "step": "fresh clone of the M3 branch: annual checker and quarterly checker on the published data",
+   "problems": []
+  },
+  {
+   "step": "rollback: m2 dry-run on the same repository after the M3 publish",
+   "gate_passed": true,
+   "requests": 106,
+   "m2_branches_changed": false
+  }
+ ],
+ "m2_branches_identical_before_and_after_every_step": true,
+ "sec_requests_in_rehearsal": 799,
+ "note_on_first_failed_dry_run": "it is counted in the 231+231+231+106 (first failed dry run, repeated dry run, publish, m2 dry run)"
+}

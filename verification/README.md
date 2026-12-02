@@ -9,7 +9,8 @@ Each one uses **only the Python standard library and imports no project code**: 
 | `m2_2_independent_pipeline_check.py` | a pipeline ledger and its publish target (leases, checkpoints, trees, journal) | `python -I ... <ledger_dir> <evidence_dir> <target_dir> [<state_dir>]` |
 | `m2_3_independent_annual_check.py` | the annual dataset: revenue recomputed from raw company facts, statements re-read, labels | `python -I ... <ledger_dir> <evidence_dir> <annual_dir>` |
 | `m2_5_independent_remote_check.py` | the real remote on FRESH clones: history, leases, evidence, checkpoints, verified pointer, dataset, heartbeat, GitHub runs, secrets | `python -I ... <data clone> <status clone> <main clone> <github_runs.json>` |
-| `m3_independent_quarterly_check.py` | (M3.6) the quarterly dataset recomputed from raw company facts | see its docstring |
+| `m3_independent_quarterly_check.py` | (M3.6) the quarterly dataset recomputed from raw company facts (every stored raw document up to the as-of moment), and the `unreliable_inputs.csv` list re-derived | see its docstring |
+| `m3_independent_remote_check.py` | the M2.5 remote check for the M3 data branch (a copy with the ledger folder taken from `LEDGER_FOLDER`; the audited M2.5 script stays byte-identical) | `LEDGER_FOLDER=ledger_engineering_v2 python -I ... <data clone> <status clone> <main clone> <github_runs.json>` |
 
 **Audit records are preserved where they were made.** The recorded results (`independent_check_result.json`, `remote_check_result_2026-12-01.json`, `coverage.csv`) and the earlier copies of these scripts stay on the data
 branch under `data/pipeline_verification/`; they are history and are never moved or edited. A test (`tests/test_verification_scripts.py`) checks that the copies here are byte-identical to the audited ones, that they

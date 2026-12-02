@@ -59,9 +59,20 @@ Nothing is ever rewritten or force-pushed, and the ruleset forbids deleting or f
 * `data/PUBLICATION.json` on the M3 branch lists the verified version, the checkpoint, the ledger fingerprint and, for M3, `folders` (where each dataset is). `data/UNVERIFIED_M3_SEED.md` exists exactly while no M3 record is verified.
 * Each dry or publish run writes a summary (datasets built, rows, checker notes, gate result) to the run page.
 
-## 6. Preparation results
+## 6. Preparation results (2026-12-02)
 
-See the "Rehearsal" section at the end of this file (filled in with the measured results).
+* **Commits on `main` (local, 7 ahead of GitHub's `e0b8e4e`, nothing pushed):** the M3 work `ffadb1e` ... `ece6a2e`, the cutover preparation `0ecd5bb`, and the checker fix found by the rehearsal `33825b2` (plus the documentation commit that adds this section).
+* **Local M3 data branch** `data/m3-ledger-engineering-v2` = `731d590` (6 local commits on top of the remote M2 head `c31e3e4`; nothing pushed): checkpoint 3 (M3 ledger tree `7a0154b3...`), **316 evidence files referenced, all verified at the branch by fingerprint (298 were already there from M2, 18 new: the quarterly statement documents)**, no M3 verified pointer, `data/UNVERIFIED_M3_SEED.md` present. The seed ledger was verified deeply against all local evidence before anything was published.
+* **Local M2 data branch** `data/m2-ledger-engineering-v1` = `ebfc322` (unchanged: one unpublished fast-forward commit on top of the remote `c31e3e4`).
+* **Rehearsal** (a local bare repository standing in for GitHub, the real SEC, recorded in `verification/records/m3_cutover_rehearsal_2026-12-02.json`):
+  1. The **first dry run failed its own gate** (nothing was published): the independent quarterly checker only read the seed's raw documents and could not find the values of a filing captured after the seed. The gate did exactly what it is for. The checker now reads every stored raw document up to the as-of moment (`33825b2`); a regression test reproduces the failure without the fix.
+  2. **M3 dry run** (231 requests): 100 polled, 1 captured, gate passed, 100 companies CURRENT, annual 1,413 rows, quarterly 88,931 rows, TTM 49,770 rows, `unreliable_inputs.csv` 2,127 rows (393 revenue); both independent checkers found no problems; **no branch moved**.
+  3. **M3 publish** (231 requests): verified version 2, checkpoint 4, 356 evidence files on the branch, `data/PUBLICATION.json` lists the v2 folders, the seed notice is gone, `status/m3-pipeline` created with its heartbeat.
+  4. **Fresh clone of the M3 branch**: the annual and the quarterly checkers re-run on the published files: no problems. Watchdog: OK for both ledgers.
+  5. **Rollback check**: an M2 dry run after the M3 publish (106 requests): gate passed.
+  6. **The M2 data branch (`c31e3e4`) and the M2 status branch (`d193546`) were byte-identical before and after every step.**
+* **Tests:** the full suite: **812 passed, 1 skipped (the expected skip), on Python 3.9 locally; GitHub CI runs it on 3.12**; the cutover itself has 25 tests, including the whole M2 -> M3 -> rollback sequence on a fake remote.
+* **Not yet exercised on the real GitHub:** the actual workflow runs, the push through GitHub Desktop, `verification/m3_independent_remote_check.py` (it needs the GitHub run list), the ruleset edit.
 
 ## 7. Revenue conflicts and unreliable inputs (for M4 and M5)
 

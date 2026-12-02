@@ -1,4 +1,4 @@
-# M3 status: quarterly financial data (2026-12-01) — implemented, tested, verified locally; NOT published, NOT cut over
+# M3 status: quarterly financial data (2026-12-02) — implemented, tested, verified locally; cutover PREPARED and REHEARSED; NOT published, NOT cut over
 
 Approved scope: `docs/M3_METHODOLOGY.md` (v2). Nothing in this list has been pushed, deployed or scheduled, and the cloud ledger and workflows are unchanged (still the M2 scope).
 
@@ -12,6 +12,13 @@ Approved scope: `docs/M3_METHODOLOGY.md` (v2). Nothing in this list has been pus
 | M3.6 dataset, gate, independent check | `quarterly_dataset.py` (long format, manifest, README), engine opt-in (`RunContext.quarterly_policy_path`: dataset, gate and statement automation; the git target publishes `data/quarterly_engineering_v1` beside the annual dataset), `verification/m3_independent_quarterly_check.py` | 88,915 quarterly rows and 49,761 TTM rows; independent check traced 27,413 reported + 10,593 derived + 2,524 debt + 27,111 TTM values to the raw documents: no problems; catches 11 of 11 planted corruptions |
 
 **Rule mutations:** 22 deliberate breaks of the M3 rules (window ignored, vintage ignored, EPS Q4 derived, false independence claims, missing debt as zero, double-counted borrowings, no precision tolerance, as-of guard removed, overdue/stale/old-gap logic, statement disagreement accepted, M2 folder as seed target, scope mixing) — all caught by the tests.
+
+## Cutover preparation (2026-12-02)
+Everything needed to publish M3 safely is prepared locally; **nothing was pushed, deployed, scheduled or switched**. The full plan, the exact manual sequence, the rollback table and the rehearsal results are in `docs/M3_CUTOVER.md`.
+* Ledger modes `m2` / `m3` (`ledger_modes.py`): separate branches, scope guard, the independent checkers as a gate before the verified pointer moves (`dataset_verification.py`), a cut-over bootstrap that carries the pipeline state forward and marks the seed unverified.
+* The M3 branch is bootstrapped locally (`731d590`, 316 evidence files, no M3 verified pointer). A rehearsal on a local bare repository with the real SEC passed: M3 dry run, M3 publish, fresh-clone verification, watchdog and an M2 rollback dry run, with the M2 branches byte-identical throughout. The first rehearsal run found and fixed a real checker defect (it read only the seed's raw documents).
+* Revenue conflicts: `docs/M3_REVENUE_CONFLICTS.md` (4 recent material cases at 3 companies; 126 of 132 conflicts are older than 24 months) and the machine-readable `unreliable_inputs.csv` published with the quarterly dataset (re-derived by the independent checker) for M4 and M5.
+* Workflows have a `ledger` input and read the `PIPELINE_LEDGER` variable for scheduled runs; `config/github_ruleset_pipeline_protection.json` is the desired state of the EXISTING ruleset (one added branch pattern).
 
 ## Real-data results (the 100 companies, as of the baseline moment 2026-12-01T15:25:28Z)
 * Recent fiscal years resolve about 97% of quarter slots: reported 73-75%, derived Q4 about 22%, missing 3-6%.
