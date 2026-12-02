@@ -28,6 +28,12 @@ QUARTERLY_COLUMNS = ["cik", "ticker", "fiscal_year_end", "fiscal_year", "fiscal_
                      "source", "flags", "check", "origin", "accepted_utc", "accession", "currentness", "inputs"]
 TTM_COLUMNS = ["cik", "ticker", "fiscal_year_end", "fiscal_year", "fiscal_quarter", "metric", "period_end", "ttm_value", "unit", "concept", "code", "check", "flags", "origin",
                "accepted_utc", "currentness", "inputs"]
+RELIABILITY_COLUMNS = ["cik", "ticker", "table", "metric", "fiscal_year_end", "fiscal_year", "fiscal_quarter", "period_end", "reliability", "reason", "value", "currentness"]
+# The machine-readable list of inputs a consumer (screening, scoring) must not trust blindly. `reliability` is one of:
+VALUE_WITHHELD_CONFLICT = "VALUE_WITHHELD_CONFLICT"            # the value is EMPTY because the figures it rests on contradict each other (Q_CONFLICT, TTM_CONFLICT)
+VALUE_KEPT_CHECK_DISAGREES = "VALUE_KEPT_CHECK_DISAGREES"      # a reported quarter is published as filed, but the year-to-date difference disagrees (INDEPENDENT_DISAGREE)
+VALUE_KEPT_STATEMENT_DISAGREES = "VALUE_KEPT_STATEMENT_DISAGREES"  # published, but the filing's own income statement disagrees
+VALUE_KEPT_WINDOW_CONFLICT = "VALUE_KEPT_WINDOW_CONFLICT"      # a TTM is published, but a quarter inside its window carries one of the conflicts above (bases may be mixed)
 CALENDAR_COLUMNS = ["cik", "ticker", "fiscal_year_start", "fiscal_year_end", "closed", "q1_end", "q2_end", "q3_end", "flags"]
 FRESHNESS_COLUMNS = ["cik", "ticker", "as_of_utc", "status", "issues", "info", "last_filing_accepted_utc", "last_filing_age_days", "expected_next_period_end",
                      "statutory_outer_deadline", "unclassified_facts"]
@@ -43,6 +49,11 @@ Written by the pipeline (`quarterly_dataset.build_quarterly_dataset`) with every
   basis of the whole dataset are in `MANIFEST.json`, not repeated per row (so an unchanged value is byte-identical from one publication to the next).
 * `check` says how a value was cross-checked and whether the check was INDEPENDENT; a check that is only the same arithmetic says `NOT_INDEPENDENT` and is not verification.
 * `currentness` is CURRENT only if the company has no freshness issue (overdue filing, stale filings, deregistration, missing facts, unsettled revenue); `freshness.csv` says why not.
+* `unreliable_inputs.csv` is the MACHINE-READABLE list of values a consumer must not trust blindly: one row per quarterly or TTM row that is withheld because the figures it rests on
+  contradict each other (`VALUE_WITHHELD_CONFLICT`), published as filed but contradicted by a cross-check (`VALUE_KEPT_CHECK_DISAGREES`, `VALUE_KEPT_STATEMENT_DISAGREES`), or a TTM whose window contains
+  such a quarter (`VALUE_KEPT_WINDOW_CONFLICT`; the bases of its inputs may differ, for example after a restatement). Screening and scoring (M4/M5) should exclude or down-weight these rows by key
+  (`cik`, `table`, `metric`, `period_end`); a row that is not listed has no known conflict, which is not a proof of correctness. The file is derived from `quarterly.csv` and `ttm.csv` by fixed rules and the
+  independent checker re-derives it.
 * `calendar.csv` is each company's fiscal calendar as built from its own filings; periods are never identified by duration alone.
 * `MANIFEST.json` fingerprints every input and output. Research data, not investment advice.
 """
@@ -179,6 +190,30 @@ def ttm_rows(results: List[Tuple[QT.CompanyQuarterly, QF.CompanyFreshness]], as_
     return sorted(rows, key=lambda x: (x["cik"], x["fiscal_year_end"], x["fiscal_quarter"], x["metric"]))
 
 
+def reliability_rows(quarterly: List[Dict[str, Any]], ttm: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The list of unreliable inputs, derived from the PUBLISHED rows by fixed rules (so a consumer or a checker can re-derive it)."""
+    out: List[Dict[str, Any]] = []
+
+    def add(table: str, r: Dict[str, Any], reliability: str, reason: str, value: str) -> None:
+        out.append({"cik": r["cik"], "ticker": r["ticker"], "table": table, "metric": r["metric"], "fiscal_year_end": r["fiscal_year_end"], "fiscal_year": r["fiscal_year"],
+                    "fiscal_quarter": r["fiscal_quarter"], "period_end": r["period_end"], "reliability": reliability, "reason": reason, "value": value, "currentness": r["currentness"]})
+    for r in quarterly:
+        flags = r["flags"].split(";") if r["flags"] else []
+        if r["code"] == "Q_CONFLICT":
+            add("quarterly", r, VALUE_WITHHELD_CONFLICT, r["check"] or r["code"], r["value"])
+        elif r["check"].startswith("INDEPENDENT_DISAGREE"):
+            add("quarterly", r, VALUE_KEPT_CHECK_DISAGREES, r["check"], r["value"])
+        elif "STATEMENT_DISAGREES" in flags:
+            add("quarterly", r, VALUE_KEPT_STATEMENT_DISAGREES, "STATEMENT_DISAGREES", r["value"])
+    for r in ttm:
+        flags = r["flags"].split(";") if r["flags"] else []
+        if r["code"] == "TTM_CONFLICT":
+            add("ttm", r, VALUE_WITHHELD_CONFLICT, r["code"], r["ttm_value"])
+        elif r["ttm_value"] != "" and "QUARTER_CHECK_ISSUE_IN_WINDOW" in flags:
+            add("ttm", r, VALUE_KEPT_WINDOW_CONFLICT, "QUARTER_CHECK_ISSUE_IN_WINDOW", r["ttm_value"])
+    return sorted(out, key=lambda x: (x["cik"], x["table"], x["metric"], x["period_end"]))
+
+
 def calendar_rows(results: List[Tuple[QT.CompanyQuarterly, QF.CompanyFreshness]]) -> List[Dict[str, Any]]:
     rows = []
     for company, _ in results:
@@ -219,6 +254,8 @@ def build_quarterly_dataset(ledger_dir: Path, members: List[Any], as_of: AE.AsOf
     quarterly, ttm = quarterly_rows(results), ttm_rows(results, as_of)
     ledger.write_csv(out_dir / "quarterly.csv", QUARTERLY_COLUMNS, quarterly)
     ledger.write_csv(out_dir / "ttm.csv", TTM_COLUMNS, ttm)
+    reliability = reliability_rows(quarterly, ttm)
+    ledger.write_csv(out_dir / "unreliable_inputs.csv", RELIABILITY_COLUMNS, reliability)
     ledger.write_csv(out_dir / "calendar.csv", CALENDAR_COLUMNS, calendar_rows(results))
     ledger.write_csv(out_dir / "freshness.csv", FRESHNESS_COLUMNS, freshness_rows(results))
     checks = [{"cik": c.cik10, "ticker": c.ticker, **x} for c, _ in results for x in c.checks]
@@ -235,11 +272,11 @@ def build_quarterly_dataset(ledger_dir: Path, members: List[Any], as_of: AE.AsOf
         "companies": len(results), "quarterly_rows": len(quarterly), "ttm_rows": len(ttm), "companies_with_issues": sum(1 for _, f in results if f.issues),
         "currentness_counts": _counts(f.status for _, f in results), "issue_counts": _counts(code for _, f in results for code, _ in f.issues),
         "code_counts": _counts(r["code"] for r in quarterly), "ttm_code_counts": _counts(r["code"] for r in ttm),
-        "check_counts": _counts(r["check"] for r in quarterly if r["check"]), "unclassified_facts": sum(c.unclassified for c, _ in results),
+        "check_counts": _counts(r["check"] for r in quarterly if r["check"]), "reliability_counts": _counts(r["reliability"] for r in reliability), "unclassified_facts": sum(c.unclassified for c, _ in results),
         "inputs": {"ledger_tree_sha256": AD.ledger_tree_sha256(ledger_dir), "scope_id": scope.scope_id, "scope_sha256": scope.sha256(),
                    "freshness_policy_id": policy.policy_id, "freshness_policy_sha256": AD.file_sha256(policy_path), "seed_snapshot_id": AE.seed_snapshot_id(ledger_dir),
                    "statement_checks_sha256": AD.file_sha256(statement_checks_path) if statement_checks_path else ""},
-        "outputs": {n: AD.file_sha256(out_dir / n) for n in ("quarterly.csv", "ttm.csv", "calendar.csv", "freshness.csv", "checks.csv", "issues.csv")},
+        "outputs": {n: AD.file_sha256(out_dir / n) for n in ("quarterly.csv", "ttm.csv", "calendar.csv", "freshness.csv", "checks.csv", "issues.csv", "unreliable_inputs.csv")},
         "code": prov.csv_fields(), "environment": provenance.environment_fingerprint(),
         "limitations": ["reconstructed history; engineering universe", "precision inferred from values (companyfacts has no decimals)", "no split, currency or pro-forma adjustment",
                         "debt excludes leases; one recipe per company-period", "filer-category deadlines are informational"],

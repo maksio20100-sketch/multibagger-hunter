@@ -12,6 +12,12 @@
 # NO SCHEDULE IS ACTIVE. A schedule is PREPARED below (commented out). To start automatic runs the owner uncomments it and pushes; see docs/M2_OPERATIONS.md.
 # The kill switch is the repository variable PIPELINE_PUBLISH_ENABLED: set it to anything but "true" (or delete it) and NO publish job starts, scheduled or manual.
 #
+# WHICH LEDGER (M3 cutover, docs/M3_CUTOVER.md). The pipeline runs ONE ledger per run, chosen by `ledger`: m2 (the verified M2 publication: branches data/m2-ledger-engineering-v1
+# and status/m2-pipeline) or m3 (the M3 ledger: data/m3-ledger-engineering-v2 and status/m3-pipeline, annual AND quarterly datasets, independent checkers before the pointer
+# moves). A manual run takes the choice from its `ledger` input; a SCHEDULED run takes it from the repository variable PIPELINE_LEDGER, which does not exist until the owner creates it
+# (so a schedule runs m2 until then). Switching the scheduled ledger = creating or editing that one variable; ROLLING BACK = setting it to m2 (or deleting it). The two ledgers never
+# share a branch, and a scope guard refuses a ledger on a branch written under another scope.
+#
 # Secrets: SEC_USER_AGENT (repository secret, your contact for the SEC). The git token is the workflow's own short-lived GITHUB_TOKEN (never stored anywhere).
 name: M2 pipeline
 
@@ -23,6 +29,11 @@ on:
         type: choice
         options: [dry-run, publish]
         default: dry-run
+      ledger:
+        description: "which ledger: m2 (the verified M2 publication) or m3 (the M3 ledger; needs its bootstrapped data branch)"
+        type: choice
+        options: [m2, m3]
+        default: m2
   # PREPARED, NOT ACTIVE. Twice a day (UTC), at odd minutes because GitHub delays runs that start on the hour. GitHub may start a scheduled run hours late or
   # drop one under load (an 11.6-hour delay was observed on this repository), so two runs a day cover for each other; the pipeline's schedules are in calendar days and
   # a run is idempotent, so a late, dropped or doubled run is harmless. To activate: remove the leading "# " from the three lines below and push (see docs/M2_OPERATIONS.md).
@@ -63,6 +74,7 @@ jobs:
         env:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           PIPELINE_GIT_TOKEN: ${{ github.token }}
+          PIPELINE_LEDGER: ${{ inputs.ledger || vars.PIPELINE_LEDGER || 'm2' }}
         run: python scripts/pipeline_cloud.py run --mode dry-run --expect-commit "$GITHUB_SHA"
 
   publish:
@@ -89,4 +101,5 @@ jobs:
         env:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           PIPELINE_GIT_TOKEN: ${{ github.token }}
+          PIPELINE_LEDGER: ${{ inputs.ledger || vars.PIPELINE_LEDGER || 'm2' }}
         run: python scripts/pipeline_cloud.py run --mode publish --expect-commit "$GITHUB_SHA"

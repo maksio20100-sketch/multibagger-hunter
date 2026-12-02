@@ -5,6 +5,12 @@ name: M2 pipeline watchdog
 
 on:
   workflow_dispatch:
+    inputs:
+      ledger:
+        description: "whose heartbeat to read: m2 (status/m2-pipeline) or m3 (status/m3-pipeline)"
+        type: choice
+        options: [m2, m3]
+        default: m2
   # PREPARED, NOT ACTIVE (once a day, UTC, odd minute). To activate: remove the leading "# " from the two lines below and push.
   # schedule:
   #   - cron: "23 9 * * *"
@@ -38,4 +44,5 @@ jobs:
       - name: Check the heartbeat
         env:
           PIPELINE_GIT_TOKEN: ${{ github.token }}
+          PIPELINE_LEDGER: ${{ inputs.ledger || vars.PIPELINE_LEDGER || 'm2' }}     # a scheduled watchdog follows the same variable the scheduled pipeline does
         run: python scripts/pipeline_cloud.py watchdog --max-age-hours 36

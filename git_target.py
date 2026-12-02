@@ -15,8 +15,9 @@ LAYOUT on the data branch (everything the pipeline needs lives under `pipeline/`
     pipeline/trees/<tree sha>/        ledger and pipeline-state copies named by checkpoints (only the latest checkpoint and the one LATEST_VERIFIED
                                       points at are kept in the branch HEAD; older ones remain in git history)
     pipeline/checkpoints/, pipeline/verified/   write-once records
-    data/ledger_engineering_v1/, data/annual_engineering_v1/, data/PUBLICATION.json
+    data/<ledger>/, data/annual_engineering_v1/, [data/quarterly_engineering_v1/], data/PUBLICATION.json
                                       the human- and app-readable VERIFIED dataset, replaced only in the SAME commit that advances LATEST_VERIFIED
+                                      (folder names come from the ledger mode's `Layout`: the M2 branch uses ledger_engineering_v1, the M3 branch ledger_engineering_v2)
 EVIDENCE BEFORE LEDGER: a checkpoint is refused unless every evidence file it names is already in the branch at the freshly fetched head.
 
 CREDENTIALS: never in the repository, a remote URL or a command line. A token is read from an environment variable and handed to git through
@@ -35,6 +36,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 import ledger
+import ledger_modes
 import publish_target as PT
 from publish_target import Fence, LeaseHeld, LeaseLost, TargetCorrupt, TargetError, _fmt, _sha
 
@@ -140,7 +142,8 @@ class GitClone:
 
 
 class GitTarget(GitClone, PT.LocalDirTarget):
-    def __init__(self, workdir: Path, remote: str, branch: str, **kw: Any):
+    def __init__(self, workdir: Path, remote: str, branch: str, layout: Optional[ledger_modes.Layout] = None, **kw: Any):
+        self.layout = layout or ledger_modes.Layout()
         GitClone.__init__(self, workdir, remote, branch, **kw)
         PT.LocalDirTarget.__init__(self, self.workdir / SUBDIR)
         self._lock_path = self.workdir / ".git" / "target.lock"   # never committed
@@ -263,20 +266,33 @@ class GitTarget(GitClone, PT.LocalDirTarget):
             return record
         return self._fenced(fence, now, action, f"checkpoint by {run_id}")
 
+    def latest_checkpoint_scope(self) -> Optional[Dict[str, Any]]:
+        """The LEDGER_SCOPE.json of the ledger the latest checkpoint holds (None if there is no checkpoint or the ledger has no scope file)."""
+        checkpoint = self.latest_checkpoint()
+        if not checkpoint:
+            return None
+        path = self.root / "trees" / checkpoint["tree_sha256"] / "LEDGER_SCOPE.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
     def _write_dataset(self, version: int, checkpoint_version: int, dataset_dir: Path) -> None:
         """The VERIFIED dataset at stable paths, written into the very commit that advances LATEST_VERIFIED (so it is visible if and only if verified)."""
         checkpoint = json.loads((self.root / "checkpoints" / f"{checkpoint_version:06d}.json").read_text(encoding="utf-8"))
         data = self.workdir / "data"
         quarterly = Path(dataset_dir) / "quarterly"        # the quarterly dataset (M3) travels in a sub-folder and is published beside the annual one
-        for name, source in (("annual_engineering_v1", Path(dataset_dir)), ("ledger_engineering_v1", self.root / "trees" / checkpoint["tree_sha256"])):
+        for name, source in ((self.layout.annual, Path(dataset_dir)), (self.layout.ledger, self.root / "trees" / checkpoint["tree_sha256"])):
             shutil.rmtree(data / name, ignore_errors=True)
-            shutil.copytree(source, data / name, ignore=(lambda directory, names: ["quarterly"] if Path(directory) == Path(dataset_dir) and name == "annual_engineering_v1" else
-                                                         ["TREE.json"] if name == "ledger_engineering_v1" else []))
+            shutil.copytree(source, data / name, ignore=(lambda directory, names: ["quarterly"] if Path(directory) == Path(dataset_dir) and name == self.layout.annual else
+                                                         ["TREE.json"] if name == self.layout.ledger else []))
         if quarterly.exists():
-            shutil.rmtree(data / "quarterly_engineering_v1", ignore_errors=True)
-            shutil.copytree(quarterly, data / "quarterly_engineering_v1")
-        (data / "PUBLICATION.json").write_text(json.dumps({"verified_version": version, "checkpoint_version": checkpoint_version, "ledger_tree_sha256": checkpoint["tree_sha256"],
-                                                           "published_utc": checkpoint["published_utc"], "run_id": checkpoint["run_id"]}, indent=1, sort_keys=True) + "\n")
+            shutil.rmtree(data / self.layout.quarterly, ignore_errors=True)
+            shutil.copytree(quarterly, data / self.layout.quarterly)
+        for notice in data.glob("UNVERIFIED_*.md"):         # a bootstrap's "this seed is not yet verified" notice ends with the first verified publication
+            notice.unlink()
+        record = {"verified_version": version, "checkpoint_version": checkpoint_version, "ledger_tree_sha256": checkpoint["tree_sha256"],
+                  "published_utc": checkpoint["published_utc"], "run_id": checkpoint["run_id"]}
+        if self.layout != ledger_modes.Layout():            # a non-default layout says where its datasets are (the M2 record is unchanged)
+            record["folders"] = {"ledger": self.layout.ledger, "annual": self.layout.annual, "quarterly": self.layout.quarterly if quarterly.exists() else ""}
+        (data / "PUBLICATION.json").write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
 
     def advance_verified(self, fence: Fence, now: datetime, checkpoint_version: int, details: Dict[str, Any], dataset_dir: Optional[Path] = None) -> Dict[str, Any]:
         trailer = f"\n\nCode-Commit: {details.get('code_commit', 'unknown')}" if details else ""

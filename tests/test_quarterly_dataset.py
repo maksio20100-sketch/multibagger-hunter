@@ -243,3 +243,43 @@ def test_the_runner_verifies_the_newest_10q_of_a_flagged_company_with_two_reques
     assert again == [] and len(env.world.calls) - calls == 2                                  # the answer is on file: nothing is asked again
     manifest_data = build(env, tmp_path, "withchecks", as_of="2026-12-01T12:00:00Z")
     assert manifest_data["inputs"]["statement_checks_sha256"] == ""                           # (no statement path given to build: the fingerprint field is empty, not invented)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# the machine-readable list of unreliable inputs (cutover: M4/M5 must be able to exclude conflicted inputs by key)
+# ---------------------------------------------------------------------------------------------------------------
+def _qrow(**kw):
+    base = {"cik": "0000000001", "ticker": "T1", "fiscal_year_end": "2025-12-31", "fiscal_year": "2025", "fiscal_quarter": "2", "metric": "revenue", "period_end": "2025-06-30",
+            "value": "100", "code": "Q_REPORTED", "check": "", "flags": "", "currentness": "CURRENT"}
+    base.update(kw)
+    return base
+
+
+def _trow(**kw):
+    base = {"cik": "0000000001", "ticker": "T1", "fiscal_year_end": "2025-12-31", "fiscal_year": "2025", "fiscal_quarter": "2", "metric": "revenue", "period_end": "2025-06-30",
+            "ttm_value": "400", "code": "TTM_FY_PLUS_YTD_DELTA", "check": "", "flags": "", "currentness": "CURRENT"}
+    base.update(kw)
+    return base
+
+
+def test_the_reliability_list_names_every_conflicted_input_with_a_machine_readable_class():
+    import quarterly_dataset as QD
+    quarterly = [_qrow(),                                                                                                   # clean: not listed
+                 _qrow(period_end="2025-09-30", check="INDEPENDENT_DISAGREE", flags="CHECK_DISAGREES:MIXED_FILINGS"),
+                 _qrow(period_end="2025-12-31", check="INDEPENDENT_DISAGREE_AT_ORIGINAL_VINTAGE"),
+                 _qrow(period_end="2026-03-31", value="", code="Q_CONFLICT", check="Q4_CHECK_INDEPENDENT_CONFLICT"),
+                 _qrow(period_end="2026-06-30", flags="STATEMENT_DISAGREES"),
+                 _qrow(metric="net_income", check="INDEPENDENT_AGREE")]
+    ttm = [_trow(),                                                                                                         # clean
+           _trow(period_end="2025-09-30", flags="INPUT_RESTATED;QUARTER_CHECK_ISSUE_IN_WINDOW"),
+           _trow(period_end="2025-12-31", ttm_value="", code="TTM_CONFLICT"),
+           _trow(period_end="2026-03-31", ttm_value="", code="TTM_NOT_AVAILABLE", flags="QUARTER_CHECK_ISSUE_IN_WINDOW")]  # nothing published: nothing to distrust
+    got = [(r["table"], r["period_end"], r["reliability"], r["reason"], r["value"]) for r in QD.reliability_rows(quarterly, ttm)]
+    assert got == [("quarterly", "2025-09-30", "VALUE_KEPT_CHECK_DISAGREES", "INDEPENDENT_DISAGREE", "100"),
+                   ("quarterly", "2025-12-31", "VALUE_KEPT_CHECK_DISAGREES", "INDEPENDENT_DISAGREE_AT_ORIGINAL_VINTAGE", "100"),
+                   ("quarterly", "2026-03-31", "VALUE_WITHHELD_CONFLICT", "Q4_CHECK_INDEPENDENT_CONFLICT", ""),
+                   ("quarterly", "2026-06-30", "VALUE_KEPT_STATEMENT_DISAGREES", "STATEMENT_DISAGREES", "100"),
+                   ("ttm", "2025-09-30", "VALUE_KEPT_WINDOW_CONFLICT", "QUARTER_CHECK_ISSUE_IN_WINDOW", "400"),
+                   ("ttm", "2025-12-31", "VALUE_WITHHELD_CONFLICT", "TTM_CONFLICT", "")]
+    assert set(QD.RELIABILITY_COLUMNS) == set(QD.reliability_rows(quarterly, ttm)[0])
+    assert QD.reliability_rows([_qrow()], [_trow()]) == []

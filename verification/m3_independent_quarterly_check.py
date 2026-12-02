@@ -218,6 +218,23 @@ for r in ttm:
             if row is None or row["code"] != "Q_REPORTED": bad(f"{label}: claims an independent TTM check but quarter {fye} Q{q} is not directly reported")
     checked["ttm"] += 1
 
+# ---- 6. the machine-readable list of unreliable inputs: re-derived from the published rows by the written rules; nothing missing, nothing extra -------------------------------------------
+expected = set()
+for r in quarterly:
+    flags = r["flags"].split(";") if r["flags"] else []
+    if r["code"] == "Q_CONFLICT": expected.add((r["cik"], "quarterly", r["metric"], r["period_end"], "VALUE_WITHHELD_CONFLICT"))
+    elif r["check"].startswith("INDEPENDENT_DISAGREE"): expected.add((r["cik"], "quarterly", r["metric"], r["period_end"], "VALUE_KEPT_CHECK_DISAGREES"))
+    elif "STATEMENT_DISAGREES" in flags: expected.add((r["cik"], "quarterly", r["metric"], r["period_end"], "VALUE_KEPT_STATEMENT_DISAGREES"))
+for r in ttm:
+    flags = r["flags"].split(";") if r["flags"] else []
+    if r["code"] == "TTM_CONFLICT": expected.add((r["cik"], "ttm", r["metric"], r["period_end"], "VALUE_WITHHELD_CONFLICT"))
+    elif r["ttm_value"] != "" and "QUARTER_CHECK_ISSUE_IN_WINDOW" in flags: expected.add((r["cik"], "ttm", r["metric"], r["period_end"], "VALUE_KEPT_WINDOW_CONFLICT"))
+listed_rows = rows(OUT / "unreliable_inputs.csv")
+listed = {(r["cik"], r["table"], r["metric"], r["period_end"], r["reliability"]) for r in listed_rows}
+if len(listed) != len(listed_rows): bad("unreliable_inputs.csv: duplicate rows")
+for k in sorted(expected - listed)[:20]: bad(f"unreliable_inputs.csv: missing the unreliable input {k}")
+for k in sorted(listed - expected)[:20]: bad(f"unreliable_inputs.csv: lists {k}, which the published rows do not make unreliable")
+notes.append(f"unreliable inputs listed and re-derived: {len(listed)} ({sum(1 for k in listed if k[2] == 'revenue')} revenue)")
 notes.append(f"checked against the raw documents: {checked['reported']} reported quarters, {checked['derived']} derived quarters, {checked['debt']} debt sums, {checked['ttm']} TTM values")
 notes.append(f"as of {manifest['as_of_utc']}; {manifest['companies']} companies; currentness {manifest['currentness_counts']}; issues {manifest['issue_counts'] or 'none'}")
 print(json.dumps({"notes": notes, "problems": problems}, indent=1))

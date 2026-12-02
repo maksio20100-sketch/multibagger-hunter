@@ -1,0 +1,18 @@
+{
+  "_comment": "The DESIRED state of the EXISTING ruleset 'M2 Pipeline Protection' (id 28480588): the live ruleset today lists refs/heads/data/m2-ledger-engineering-v1 and refs/heads/status/**; the only change is the added M3 data branch. Update the existing ruleset (docs/M3_CUTOVER.md); import this file only if that ruleset was ever deleted.",
+  "name": "M2 Pipeline Protection",
+  "target": "branch",
+  "source_type": "repository",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/data/m2-ledger-engineering-v1", "refs/heads/data/m3-ledger-engineering-v2", "refs/heads/status/**"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"}
+  ],
+  "bypass_actors": []
+}

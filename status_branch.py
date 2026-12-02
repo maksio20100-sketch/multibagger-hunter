@@ -19,7 +19,7 @@ from git_target import GitClone, PushRejected
 HEARTBEAT = "heartbeat.json"
 HISTORY = "history.jsonl"
 HISTORY_LIMIT = 500
-ALLOWED = ("run_id", "event", "outcome", "polled", "captured", "polls_failed", "requests", "gate_passed", "gate_reasons", "code_commit", "mode",
+ALLOWED = ("run_id", "event", "outcome", "polled", "captured", "polls_failed", "requests", "gate_passed", "gate_reasons", "code_commit", "mode", "ledger",
            "verified_version", "lease_version", "detail")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 

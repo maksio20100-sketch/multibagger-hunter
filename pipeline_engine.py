@@ -19,13 +19,14 @@ IDEMPOTENCY: ledger rows are keyed by content (`version_id`), so a repeated obse
 is not written; a run that finds nothing new writes nothing to the ledger.
 """
 
+import contextlib
 import json
 import shutil
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 import active_universe
 import annual_dataset as AD
@@ -83,6 +84,7 @@ class RunContext:
     freshness_policy_path: Optional[Path] = None   # M2.4: when set, statement verification, the freshness gate and the published dataset are ON
     expect_commit: Optional[str] = None            # M2.4: the source version this run MUST be running (the workflow's commit)
     require_clean_source: bool = False             # M2.4: refuse to publish from a modified source tree
+    dataset_verifier: Optional[Callable[["RunContext", Path], Tuple[List[str], List[str]]]] = None   # M3 cutover: (ctx, built dataset folder) -> (problems, notes); a problem blocks the pointer
     state: Any = None
     log: Callable[[str], None] = lambda s: None
 
@@ -101,6 +103,8 @@ class RunResult:
     gate_passed: bool = False
     gate_reasons: List[str] = field(default_factory=list)
     detail: str = ""
+    verification_notes: List[str] = field(default_factory=list)   # what the dataset verifier checked (dry runs print this)
+    datasets: Dict[str, Any] = field(default_factory=dict)       # summary of the datasets built in this run (annual / quarterly), for the report
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -364,22 +368,28 @@ def evaluate_gate(ctx: RunContext, outcome: str, store: StateStore) -> Tuple[boo
 # ---------------------------------------------------------------------------------------------------------------
 # Publication
 # ---------------------------------------------------------------------------------------------------------------
-def referenced_evidence(ctx: RunContext, poll_manifest: sec_fetch.Manifest) -> Set[str]:
-    shas = {s["sha256"] for s in ledger.read_csv(ctx.ledger_dir / "sources.csv")}
-    shas |= {r["sha256"] for r in poll_manifest.rows if r["outcome"] == sec_fetch.OK}  # every filing-list response a decision was based on
-    cap_manifest = ctx.ledger_dir / "fetch_manifest.csv"
+def evidence_shas(ledger_dir: Path, state_dir: Path, poll_rows: Iterable[Dict[str, str]] = ()) -> Set[str]:
+    """Every evidence file (SHA-256) that a ledger and a pipeline-state folder refer to: ledger sources and capture fetches, every filing-list poll, and the pages and
+    filing summaries of the annual and quarterly statement checks."""
+    ledger_dir, state_dir = Path(ledger_dir), Path(state_dir)
+    shas = {s["sha256"] for s in ledger.read_csv(ledger_dir / "sources.csv")}
+    shas |= {r["sha256"] for r in poll_rows if r["outcome"] == sec_fetch.OK}      # every filing-list response a decision was based on
+    if (state_dir / "poll_manifest.csv").exists():
+        shas |= {r["sha256"] for r in ledger.read_csv(state_dir / "poll_manifest.csv") if r["outcome"] == sec_fetch.OK}
+    cap_manifest = ledger_dir / "fetch_manifest.csv"
     if cap_manifest.exists():
         shas |= {r["sha256"] for r in ledger.read_csv(cap_manifest) if r["outcome"] == sec_fetch.OK}
-    statement_manifest = Path(ctx.state_dir) / "statement_manifest.csv"   # income-statement pages and filing summaries (M2.3/M2.4)
-    if statement_manifest.exists():
-        shas |= {r["sha256"] for r in ledger.read_csv(statement_manifest) if r["outcome"] == sec_fetch.OK}
-    for manifest_name, checks in (("statement_manifest_quarterly.csv", quarterly_checks_path(ctx)), ("", statement_checks_path(ctx))):
-        if manifest_name and (Path(ctx.state_dir) / manifest_name).exists():
-            shas |= {r["sha256"] for r in ledger.read_csv(Path(ctx.state_dir) / manifest_name) if r["outcome"] == sec_fetch.OK}
-        if checks.exists():
-            for r in ledger.read_csv(checks):
+    for manifest_name, checks_name in (("statement_manifest.csv", "statement_checks.csv"), ("statement_manifest_quarterly.csv", "statement_checks_quarterly.csv")):
+        if (state_dir / manifest_name).exists():                # income-statement pages and filing summaries (M2.3/M2.4, quarterly M3)
+            shas |= {r["sha256"] for r in ledger.read_csv(state_dir / manifest_name) if r["outcome"] == sec_fetch.OK}
+        if (state_dir / checks_name).exists():
+            for r in ledger.read_csv(state_dir / checks_name):
                 shas |= {r["page_sha256"], r["summary_sha256"]}
     return {s for s in shas if s}
+
+
+def referenced_evidence(ctx: RunContext, poll_manifest: sec_fetch.Manifest) -> Set[str]:
+    return evidence_shas(ctx.ledger_dir, ctx.state_dir, poll_manifest.rows)
 
 
 def publish_checkpoint(ctx: RunContext, fence: PT.Fence, poll_manifest: sec_fetch.Manifest, store: StateStore) -> Dict[str, Any]:
@@ -442,11 +452,11 @@ def _ensure_ledger(ctx: RunContext, started: datetime) -> None:
 
 
 def _pull_evidence(ctx: RunContext) -> int:
-    """Bring evidence the ledger refers to from the target into the local store (after loss of the runner)."""
+    """Bring evidence the ledger and the statement checks refer to from the target into the local store (after loss of the runner): the independent
+    dataset checkers re-read the raw documents, so the statement pages must be local too."""
     pulled = 0
-    for sha in {s["sha256"] for s in ledger.read_csv(ctx.ledger_dir / "sources.csv")} | (
-            {r["sha256"] for r in ledger.read_csv(ctx.ledger_dir / "fetch_manifest.csv") if r["outcome"] == "OK"} if (ctx.ledger_dir / "fetch_manifest.csv").exists() else set()):
-        if sha and not ledger.blob_path(ctx.evidence_dir, sha).exists() and ctx.target.has_evidence(sha):
+    for sha in evidence_shas(ctx.ledger_dir, ctx.state_dir):
+        if not ledger.blob_path(ctx.evidence_dir, sha).exists() and ctx.target.has_evidence(sha):
             ctx.target.get_evidence(sha, ctx.evidence_dir)
             pulled += 1
     return pulled
@@ -498,8 +508,26 @@ def _build_dataset(ctx: RunContext, out_dir: Path) -> Tuple[Path, Dict[str, str]
         for name in ("statement_checks_quarterly.csv", "statement_manifest_quarterly.csv"):
             if (Path(ctx.state_dir) / name).exists():
                 shutil.copyfile(Path(ctx.state_dir) / name, qdir / name)
-        fingerprint.update({f"quarterly/{name}": AD.file_sha256(qdir / name) for name in ("quarterly.csv", "ttm.csv", "issues.csv")})
+        fingerprint.update({f"quarterly/{name}": AD.file_sha256(qdir / name) for name in ("quarterly.csv", "ttm.csv", "issues.csv", "unreliable_inputs.csv")})
     return out_dir, fingerprint
+
+
+def dataset_summary(dataset_dir: Path) -> Dict[str, Any]:
+    """What the built annual and quarterly datasets contain (rows per file, as-of moment), for the run report."""
+    out: Dict[str, Any] = {}
+    for label, folder, files in (("annual", Path(dataset_dir), ("annual.csv", "issues.csv", "quality.csv")),
+                                 ("quarterly", Path(dataset_dir) / "quarterly", ("quarterly.csv", "ttm.csv", "issues.csv", "freshness.csv", "unreliable_inputs.csv"))):
+        if not folder.exists():
+            continue
+        entry: Dict[str, Any] = {"rows": {f: max(0, len(ledger.read_csv(folder / f))) for f in files if (folder / f).exists()}}
+        if (folder / "MANIFEST.json").exists():
+            manifest = json.loads((folder / "MANIFEST.json").read_text(encoding="utf-8"))
+            entry["as_of_utc"] = manifest.get("as_of_utc", "")
+            entry["companies"] = manifest.get("companies", "")
+            if "currentness_counts" in manifest:
+                entry["currentness"] = manifest["currentness_counts"]
+        out[label] = entry
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -595,6 +623,16 @@ def run_pipeline(ctx: RunContext) -> RunResult:
             J.write_checkpoint(ctx.ledger_dir, now=ctx.now)
             store.write_status_csv(ctx.now(), ctx.config)
             gate_ok, reasons = evaluate_gate(ctx, result.outcome, store)
+            scratch_stack = contextlib.ExitStack()      # holds the built dataset open until it is published: what is verified is exactly what is published
+            dataset_dir, fingerprint = None, None
+            if gate_ok and ctx.target and (ctx.freshness_policy_path or ctx.quarterly_policy_path):
+                dataset_dir, fingerprint = _build_dataset(ctx, Path(scratch_stack.enter_context(tempfile.TemporaryDirectory(prefix="dataset_"))))
+                result.datasets = dataset_summary(dataset_dir)
+                if ctx.dataset_verifier:
+                    problems, notes = ctx.dataset_verifier(ctx, dataset_dir)
+                    result.verification_notes = list(notes)
+                    if problems:
+                        gate_ok, reasons = False, [f"dataset verification: {p}" for p in problems][:30]
             result.gate_passed, result.gate_reasons = gate_ok, reasons
             if ctx.target:
                 fence = ctx.target.renew(fence, ctx.now(), ttl)
@@ -609,9 +647,8 @@ def run_pipeline(ctx: RunContext) -> RunResult:
                 verified = ctx.target.latest_verified()
                 held_tree = (json.loads((ctx.target.root / "checkpoints" / f"{verified['checkpoint_version']:06d}.json").read_text())["tree_sha256"]
                              if verified else None)
-                if gate_ok:
-                    with tempfile.TemporaryDirectory(prefix="dataset_") as scratch:
-                        dataset_dir, fingerprint = (_build_dataset(ctx, Path(scratch)) if (ctx.freshness_policy_path or ctx.quarterly_policy_path) else (None, None))
+                try:
+                    if gate_ok:
                         previous = ((verified or {}).get("details") or {}).get("dataset")
                         if checkpoint["tree_sha256"] != held_tree or (fingerprint is not None and fingerprint != previous):  # nothing new: the pointer stays
                             _fault("before_verified")
@@ -621,6 +658,10 @@ def run_pipeline(ctx: RunContext) -> RunResult:
                                 details["dataset"] = fingerprint
                             ctx.target.advance_verified(fence, ctx.now(), checkpoint["version"], details, dataset_dir=dataset_dir)
                             _fault("after_verified")
+                finally:
+                    scratch_stack.close()
+            else:
+                scratch_stack.close()
     except PT.LeaseLost:
         lost_lease = True
         result.outcome, result.detail = FAILED_RUN, "LEASE_LOST: another writer holds the current lease; nothing further was published"

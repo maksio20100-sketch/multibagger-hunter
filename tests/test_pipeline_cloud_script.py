@@ -229,6 +229,6 @@ def test_bootstrap_local_stops_and_changes_nothing_when_evidence_is_missing(proj
     empty = tmp_path / "empty_evidence"
     empty.mkdir()
     before = subprocess.run(["git", "rev-parse", "data"], cwd=repo, capture_output=True, text=True).stdout.strip()
-    with pytest.raises(Exception):
-        PC.cmd_bootstrap_local(argparse.Namespace(repo_dir=repo, data_branch="data", evidence_dir=empty))
+    # the seed is now verified against the local evidence BEFORE anything is published, so missing evidence is a clean refusal (it used to fail later, inside the publication)
+    assert PC.cmd_bootstrap_local(argparse.Namespace(repo_dir=repo, data_branch="data", evidence_dir=empty)) == PC.EXIT_PREFLIGHT
     assert subprocess.run(["git", "rev-parse", "data"], cwd=repo, capture_output=True, text=True).stdout.strip() == before
