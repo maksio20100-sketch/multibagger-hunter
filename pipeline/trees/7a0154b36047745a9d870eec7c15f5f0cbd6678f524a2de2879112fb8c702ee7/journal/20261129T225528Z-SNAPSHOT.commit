@@ -1,0 +1,8 @@
+{
+ "committed_utc": "2026-11-29T22:55:28Z",
+ "how": "applied",
+ "post_sha256": {
+  "snapshots.csv": "037f19b80d895be0d297c8a432502c6ee412261855d45eccaaba169981766703"
+ },
+ "txn_id": "20261129T225528Z-SNAPSHOT"
+}

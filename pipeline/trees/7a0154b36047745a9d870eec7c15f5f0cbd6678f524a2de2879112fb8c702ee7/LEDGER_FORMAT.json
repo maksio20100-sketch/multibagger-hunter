@@ -1,0 +1,12 @@
+{
+  "append_only_files": [
+    "snapshots.csv",
+    "sources.csv",
+    "captures.csv",
+    "events.csv",
+    "facts/*.csv",
+    "filings/*.csv"
+  ],
+  "created_utc": "2026-11-29T22:55:28Z",
+  "format_version": 2
+}

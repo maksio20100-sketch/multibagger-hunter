@@ -1,0 +1,2 @@
+run_id,started_utc,finished_utc,outcome,polled,captured,polls_failed,requests,gate_passed,gate_reasons,code_commit,environment_sha256,lease_version
+publish-20261201T152429Z,2026-12-01T15:24:34Z,2026-12-01T15:25:21Z,NO_CHANGE_OK,100,0,0,105,True,,e0b8e4e,8506943e662ee3cdb470beaf830f4a5d82625243f8643962673f18aa2088b9ea,4

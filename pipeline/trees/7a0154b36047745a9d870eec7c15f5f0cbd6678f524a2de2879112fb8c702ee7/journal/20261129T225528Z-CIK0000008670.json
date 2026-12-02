@@ -1,0 +1,53 @@
+{
+ "evidence_sha256": [
+  "07750ac1435f5c4569011de779d0c4e42bd293b9355eba6b28d62fac77c68a6d",
+  "37f1a9d92b03d96824d460adbfe9b8a91b75744395523cd182230fcd7aa14064",
+  "bb5b517b84bdda1099314c81c40f7758502f9e515dc4ad68fef649806227a3f2",
+  "ea932869b25132c968769520e0a7a0813ec1974f2e2f8c0884a6b255b8e54eaf"
+ ],
+ "ops": [
+  {
+   "appended_sha256": "813e5ba0f82b357af3d83a553f3fa0050adc68085c377eefb6e2cc92fef3f52b",
+   "appended_size": 416075,
+   "path": "facts/CIK0000008670.csv",
+   "post_sha256": "813e5ba0f82b357af3d83a553f3fa0050adc68085c377eefb6e2cc92fef3f52b",
+   "post_size": 416075,
+   "pre_exists": false,
+   "pre_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "pre_size": 0
+  },
+  {
+   "appended_sha256": "8c006ead34d38597ae80849c2a7fd7d23d0d4fb7f0bb48151625ad176cc4c73d",
+   "appended_size": 16792,
+   "path": "filings/CIK0000008670.csv",
+   "post_sha256": "8c006ead34d38597ae80849c2a7fd7d23d0d4fb7f0bb48151625ad176cc4c73d",
+   "post_size": 16792,
+   "pre_exists": false,
+   "pre_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "pre_size": 0
+  },
+  {
+   "appended_sha256": "76d510ae625bd32771c3b2a94352d1ff254fdff8115c636e14fdc1527b95c45b",
+   "appended_size": 1009,
+   "path": "sources.csv",
+   "post_sha256": "76d510ae625bd32771c3b2a94352d1ff254fdff8115c636e14fdc1527b95c45b",
+   "post_size": 1009,
+   "pre_exists": false,
+   "pre_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "pre_size": 0
+  },
+  {
+   "appended_sha256": "2b882f708032d96773529bc53d49546e4781ccf079b27bf829d3e66582f7c6c0",
+   "appended_size": 614,
+   "path": "captures.csv",
+   "post_sha256": "2b882f708032d96773529bc53d49546e4781ccf079b27bf829d3e66582f7c6c0",
+   "post_size": 614,
+   "pre_exists": false,
+   "pre_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "pre_size": 0
+  }
+ ],
+ "prepared_seq": 1,
+ "prepared_utc": "2026-11-29T22:55:28Z",
+ "txn_id": "20261129T225528Z-CIK0000008670"
+}
