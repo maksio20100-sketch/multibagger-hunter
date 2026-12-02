@@ -68,25 +68,26 @@ if scope_file["scope_sha256"] != manifest["inputs"]["scope_sha256"]: bad("manife
 
 # ---- raw documents ----------------------------------------------------------------------------------------------------------------------------------
 sources = rows(LED / "sources.csv")
-first = min(s["snapshot_id"] for s in sources)
-facts_sha, sub_shas = {}, {}
+# Every raw document the pipeline stored for a company up to the as-of moment (the seed's AND those of later captures: a filing that arrived after the seed lives only in a later document).
+as_of_id = AS_OF.strftime("%Y%m%dT%H%M%SZ")
+facts_shas, sub_shas = {}, {}
 for s in sources:
-    if s["snapshot_id"] != first: continue
-    if s["kind"] == "companyfacts": facts_sha[s["cik"]] = s["sha256"]
+    if s["snapshot_id"] > as_of_id: continue
+    if s["kind"] == "companyfacts": facts_shas.setdefault(s["cik"], []).append(s["sha256"])
     elif s["kind"] in ("submissions", "submissions_page"): sub_shas.setdefault(s["cik"], []).append(s["sha256"])
 _cache = {}
 
 
 def raw_facts(cik):
     if _cache.get("cik") != cik:
-        doc = json.loads(blob(facts_sha[cik]))["facts"]
         index = {}
-        for tax, concepts in doc.items():
-            for concept, node in concepts.items():
-                for unit, entries in node["units"].items():
-                    for e in entries: index.setdefault((concept, unit, e["accn"]), []).append(e)
+        for h in dict.fromkeys(facts_shas[cik]):
+            for tax, concepts in json.loads(blob(h))["facts"].items():
+                for concept, node in concepts.items():
+                    for unit, entries in node["units"].items():
+                        for e in entries: index.setdefault((concept, unit, e["accn"]), []).append(e)
         accepted = {}
-        for h in sub_shas[cik]:
+        for h in dict.fromkeys(sub_shas[cik]):
             j = json.loads(blob(h))
             block = j["filings"]["recent"] if "filings" in j else j
             for i, a in enumerate(block.get("accessionNumber", [])):

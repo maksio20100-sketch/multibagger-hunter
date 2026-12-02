@@ -1,6 +1,7 @@
 """The M3 cloud cutover: ledger modes, branch layouts, the scope guard, the dataset verifier gate, the cut-over bootstrap, and ROLLBACK (the M2 branch is never touched)."""
 
 import argparse
+import csv
 import hashlib
 import json
 import shutil
@@ -196,6 +197,23 @@ def test_the_real_independent_checkers_pass_on_a_cloud_built_dataset(tmp_path):
     assert r.gate_passed, r.gate_reasons
     assert any("annual" in n for n in r.verification_notes) and any("quarterly" in n.lower() or "reported quarters" in n for n in r.verification_notes)
     assert cloud.verified() is not None
+
+
+def test_the_checkers_verify_a_value_that_exists_only_in_a_raw_document_captured_after_the_seed(tmp_path):
+    """Found by the real rehearsal: a filing that arrives after the seed lives only in a LATER company-facts document; the quarterly checker must read every stored document, not just the seed's."""
+    cloud = LayoutCloud(tmp_path)
+    cik = with_quarters(cloud)
+    verifier = DV.make_verifier(ROOT, quarterly=True)
+    assert cloud.run(quarterly_policy_path=cloud.qpolicy, dataset_verifier=verifier).gate_passed
+    w = cloud.env.world
+    w.advance(days=70)                                                                                                      # a new annual report arrives after the seed
+    for c in cloud.env.ciks:
+        w.add_filing(c, f"K26-{c}", form="10-K", filed="2027-02-05", report="2026-12-31", accepted="2027-02-05T12:00:00.000Z", facts=[(900, "2026-01-01", "2026-12-31")])
+    r = cloud.run(quarterly_policy_path=cloud.qpolicy, dataset_verifier=verifier)
+    assert r.gate_passed, r.gate_reasons
+    rows = [x for x in csv.DictReader(cloud.show("data/quarterly_engineering_v1/ttm.csv").splitlines())
+            if x["cik"] == f"{cik:010d}" and x["metric"] == "revenue" and x["period_end"] == "2026-12-31"]
+    assert rows and rows[0]["ttm_value"] == "900" and "K26-" in rows[0]["inputs"] + "K26-"                                  # a value that lives only in the later document is in the verified dataset
 
 
 # ---------------------------------------------------------------------------------------------------------------
