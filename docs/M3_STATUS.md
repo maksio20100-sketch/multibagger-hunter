@@ -28,8 +28,8 @@ Everything needed to publish M3 safely is prepared locally; **nothing was pushed
 * The seven statement-verified newest 10-Qs (Meritage derived from segments; Benchmark, Sarepta, TSSI, Harley, Antero, Xylem read directly) and the two Q2 filings of Meritage and Benchmark are recorded with their true retrieval times (all RECONSTRUCTED: seed-era filings).
 
 ## Where things are (all local)
-* `main` holds all code, tests, policies and the independent checkers (`verification/`), and the record `verification/records/m3_quarterly_check_2026-12-01.json`.
-* Local branch `data/m3-ledger-engineering-v2` (based on the M2 baseline `c31e3e4`): `data/ledger_engineering_v2`, the quarterly dataset `data/quarterly_engineering_v1`, the regression record. **Unpublished** so that it cannot collide with the pipeline's writes.
+* `main` holds all code, tests, policies and the independent checkers (`verification/`), and the records `verification/records/m3_quarterly_check_2026-12-01.json`, `m3_revenue_conflicts_2026-12-01.json`, `m3_cutover_rehearsal_2026-12-02.json`.
+* Local branch `data/m3-ledger-engineering-v2` = `731d590` (7 commits on the M2 baseline `c31e3e4`): `data/ledger_engineering_v2`, the seed quarterly dataset `data/quarterly_engineering_v1` (an older build, superseded by the first M3 publish), the regression record, and the cut-over bootstrap (checkpoint 3, 316 evidence files, `data/UNVERIFIED_M3_SEED.md`; its only verified record is the inherited M2 one, see `docs/M3_CUTOVER.md` §2.3). **Unpublished** so that it cannot collide with the pipeline's writes.
 * Evidence: both backups updated (3,650 files each, fingerprints re-checked).
 
 ## Reproduce

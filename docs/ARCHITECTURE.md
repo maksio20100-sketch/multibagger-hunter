@@ -282,10 +282,10 @@ docs/                           this file and M0_EXPERIMENTS.md
 | Milestone | Content | State |
 |---|---|---|
 | **M0** | Experiments: SEC access from GitHub Actions; Streamlit loading a committed dataset; snapshot ledger on five fixtures; scheduled-workflow limits documented | **done**: both cloud experiments passed; the two design issues found (ledger churn U13, provenance flag U14) were fixed in M0 at the owner's request: ledger v2 + verified migration + corrected provenance |
-| M1 | Universe builder: deterministic engineering universe from SEC public float (details in `docs/M1_UNIVERSE.md`) | **modules, config, CLI and tests built; dry run executed; final draw NOT run** (awaits approval and a committed, frozen config + seed) |
-| M2 | Pipeline, the ledger at scale (v2 foundation exists; add incremental capture so companies are captured only when they file, U16), `as_of(date)` mode, quarantine, snapshots for the universe | not started |
-| M3 | Metric result types, then quarterly extraction (per-form concept resolution, direct/derived/TTM, reconciliation, audits) | not started |
-| M4 | Extended fields (net income, stock comp, buybacks, acquisitions, debt, cash, depreciation), each audited | not started |
+| M1 | Universe builder: deterministic engineering universe from SEC public float (details in `docs/M1_UNIVERSE.md`) | **done**: universe revision r1 (100 companies), `docs/M1_UNIVERSE.md` |
+| M2 | Pipeline, the ledger at scale (v2 foundation exists; add incremental capture so companies are captured only when they file, U16), `as_of(date)` mode, quarantine, snapshots for the universe | **done**: verified annual dataset published on the data branch; schedules prepared, not active (`docs/M2_COMPLETION_REPORT.md`) |
+| M3 | Metric result types, then quarterly extraction (per-form concept resolution, direct/derived/TTM, reconciliation, audits) | **implemented and verified locally; cloud cutover prepared and rehearsed, not published** (`docs/M3_STATUS.md`, `docs/M3_CUTOVER.md`) |
+| M4 | Extended fields (net income, stock comp, buybacks, acquisitions, debt, cash, depreciation), each audited; must honour `unreliable_inputs.csv` (net income, debt and cash already come with M3) | not started |
 | M5 | Rule engine: gates, evidence tiers, ranking, strategy files | not started |
 | M6 | Scanner UI | not started |
 | 3B | Prices, valuation, reverse DCF, scenarios, in private mode, only after licensing is resolved | not started |

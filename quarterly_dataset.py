@@ -51,7 +51,7 @@ Written by the pipeline (`quarterly_dataset.build_quarterly_dataset`) with every
 * `currentness` is CURRENT only if the company has no freshness issue (overdue filing, stale filings, deregistration, missing facts, unsettled revenue); `freshness.csv` says why not.
 * `unreliable_inputs.csv` is the MACHINE-READABLE list of values a consumer must not trust blindly: one row per quarterly or TTM row that is withheld because the figures it rests on
   contradict each other (`VALUE_WITHHELD_CONFLICT`), published as filed but contradicted by a cross-check (`VALUE_KEPT_CHECK_DISAGREES`, `VALUE_KEPT_STATEMENT_DISAGREES`), or a TTM whose window contains
-  such a quarter (`VALUE_KEPT_WINDOW_CONFLICT`; the bases of its inputs may differ, for example after a restatement). Screening and scoring (M4/M5) should exclude or down-weight these rows by key
+  such a quarter (`VALUE_KEPT_WINDOW_CONFLICT`; the bases of its inputs may differ, for example after a restatement). Later milestones (M4 extended fields, M5 rule engine) must exclude or down-weight these rows by key
   (`cik`, `table`, `metric`, `period_end`); a row that is not listed has no known conflict, which is not a proof of correctness. The file is derived from `quarterly.csv` and `ttm.csv` by fixed rules and the
   independent checker re-derives it.
 * `calendar.csv` is each company's fiscal calendar as built from its own filings; periods are never identified by duration alone.
