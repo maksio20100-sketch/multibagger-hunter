@@ -373,3 +373,27 @@ def test_regression_a_withdrawn_fact_is_not_accepted(build, tmp_path):
         add_captures(work, out, cik10, [changed("Assets", "Q1-", drop=True)])
     code, problems = check(build, tmp_path, plant)
     assert code == 1 and any("no raw instant fact" in p for p in problems)
+
+
+# ---- Codex review cycle 3 (2026-12-04) -------------------------------------------------------------------------------------------------------------------
+def test_regression_a_current_companys_recent_revenue_cannot_be_blanked(build, tmp_path):
+    """Codex: a revenue row replaced by an allowed empty code (NOT_REPORTED) still counted as coverage, and the company stayed CURRENT."""
+    latest = lambda r: r["metric"] == "revenue" and r["code"] == "Q_REPORTED" and r["period_end"] == "2026-09-30"  # noqa: E731
+    code, problems = check(build, tmp_path, mutate_row(latest, lambda r: r.update(value="", code="NOT_REPORTED", source="", inputs="")))
+    assert code == 1 and any("is CURRENT but its revenue for the recent 10-Q" in p for p in problems)
+
+
+def test_regression_a_genuine_fact_of_another_concept_cannot_stand_for_a_metric(build, tmp_path):
+    """Codex: a total_assets row carrying a genuine Liabilities fact (value, concept, accession all real) passed, because the concept was never tied to the metric."""
+    code, problems = check(build, tmp_path, mutate_row(lambda r: r["metric"] == "total_assets" and r["value"], lambda r: r.update(concept="Liabilities")))
+    assert code == 1 and any("the concept Liabilities may not stand for total_assets" in p for p in problems)
+
+
+def test_regression_statement_scales_are_read_like_the_builder_reads_them():
+    """Codex: '$ in Billions' (and other cases) was read as units, so a correct statement-backed revenue would block publication."""
+    from datetime import date
+    from test_statement_check import r_page_groups
+    ns = statement_reader()
+    for title, scale in (("STATEMENTS - USD ($) $ in Billions", 1e9), ("STATEMENTS - USD ($) shares in Millions, $ in thousands", 1e3), ("STATEMENTS - USD ($)", 1.0)):
+        page = r_page_groups([("us-gaap_Revenues", "Total revenues", ["2", "1"])], [("13 Weeks Ended", ["Sep. 28, 2026", "Sep. 29, 2025"])], title=title).decode()
+        assert ns["column_values"](page, "Total revenues", date(2026, 9, 28), 3) == ([2.0], scale), title

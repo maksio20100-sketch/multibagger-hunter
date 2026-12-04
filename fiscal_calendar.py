@@ -135,7 +135,9 @@ def expected_year_end(closed_years: List[FiscalYear]) -> date:
 
 def build_calendar(view: AE.CompanyView) -> Calendar:
     flags: List[str] = []
-    k_dates, q_dates = _report_dates(view, "10-K"), _report_dates(view, "10-Q")
+    # quarter slots are anchored on ORIGINAL 10-Qs only: an amendment one day off its original would otherwise compete for the slot and erase it (Codex cycle 3);
+    # the amendment's facts are still used where they belong
+    k_dates, q_dates = _report_dates(view, "10-K"), _report_dates(view, "10-Q", exclude_amendments=True)
     # fiscal years from annual facts of any concept, corroborated by a 10-K report date
     starts: Dict[date, Counter] = {}
     for f in view.facts:

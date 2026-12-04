@@ -53,7 +53,12 @@ Steps 1-4 are one-off set-up (about ten minutes). Nothing starts scheduling.
 | after `PIPELINE_LEDGER=m3`: M3 misbehaves | set the variable to `m2` (or delete it) | scheduled runs are M2 runs again on the unchanged M2 branches; the M3 branch is left as it is, as history |
 | emergency | set `PIPELINE_PUBLISH_ENABLED` to `false` (or delete it) | no publish job starts, either ledger; a run already in progress finishes |
 
-**Recovery from a bad verified publication** (added 2026-12-04; tested end to end, including the independent remote check of the restored branch):
+**If the FIRST M3 publication (verified v2) is bad** (Codex review cycle 3): there is no earlier M3 version to restore. v1 on the M3 branch is the inherited M2 record, and `restore-local` refuses it on purpose. Containment instead:
+1. `PIPELINE_PUBLISH_ENABLED` → `false` (as below).
+2. **Nothing reads the M3 branch yet** (section 3 keeps every consumer on M2 until step 8 passes and you decide to switch). If you already switched a reader (for example the data app with `DATA_LEDGER=m3`), switch it back to the M2 branch with `DATA_LEDGER=m2`: the verified M2 publication is untouched.
+3. Fix the cause, then publish a corrected M3 version through the normal gate (it becomes v3; v2 stays in history) and run the step 8 check before any reader moves to M3.
+
+**Recovery from a bad verified publication** (added 2026-12-04; tested end to end, including the independent remote check of the restored branch and a restore of a restore):
 1. **Stop new publications:** `PIPELINE_PUBLISH_ENABLED` → `false`. Otherwise the next run rebuilds the datasets from the newest ledger and publishes them again.
 2. **Stop the active writer, if any:** Actions → the running *M2 pipeline* run → *Cancel workflow*. A cancelled run leaves its lease held; it expires within 3 hours. A restore refuses to start while a lease is still live, and takes an expired one over (after verifying the published state), so nothing races.
 3. **Readers who cannot wait** can be pointed at the last good commit instead of the branch: `DATA_SOURCE=https://raw.githubusercontent.com/<owner>/<repo>/<commit of the good publication>` (the data app also needs `DATA_LEDGER=m3` for the M3 branch; it refuses a publication of the other ledger).

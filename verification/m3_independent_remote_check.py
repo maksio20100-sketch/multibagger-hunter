@@ -19,6 +19,8 @@ M3 differences (corrected 2026-12-04 after the Codex review found that this scri
     pipeline identity's restore commit ("verified vN restores vK by restore-..."); a restore of a restore is followed down to the publishing run.
   * (cycle 2) runs are keyed by (run id, attempt): the run list has one entry per attempt, so a re-run that changes nothing does not hide the attempt that published;
     a first publication cancelled after its verified push (no success heartbeat yet, lease left held) is sound with WARNINGS.
+  * (cycle 3) a job cancelled AFTER its FINISHED heartbeat is a warning; a publisher heartbeat that rotated out of history.jsonl (500 events) is looked up in the
+    status branch's git history, and the reverse run check covers only the period history.jsonl still holds.
   * KNOWN_COMMITS / FIRST_PUBLISHED (environment) override the pre-publication commits that must survive (for rehearsals on a stand-in remote; defaults: the real ones).
 
 Usage: python -I independent_remote_check.py <data-branch clone> <status-branch clone> <main clone> <github_runs.json> [<now_utc e.g. 2026-12-01T16:00:00Z>]
@@ -307,15 +309,26 @@ if EXPECT == "m3":
         key = (str(e["github_run_id"]), str(e.get("github_run_attempt") or 1))
         prior = bound.setdefault(key, e["run_id"])
         if prior != e["run_id"]: bad(f"H: GitHub run {key[0]} attempt {key[1]} is claimed by two pipeline runs ({prior}, {e['run_id']})")
-        if r is not None and e["event"] == "FINISHED" and e.get("gate_passed") and (publish_job(r) or {}).get("conclusion") != "success": bad(f"H: run {e['run_id']} reported success but its GitHub job did not succeed")
-    for r in runs:                                      # the other direction: every successful M3 publish job left heartbeats here
+        if r is not None and e["event"] == "FINISHED" and e.get("gate_passed") and (publish_job(r) or {}).get("conclusion") != "success":
+            # the job can be cancelled or fail AFTER the FINISHED heartbeat (report, summary, exit): run health, judged with the data checks above (Codex cycle 3)
+            warn(f"H: run {e['run_id']} reported success, but its GitHub job concluded {(publish_job(r) or {}).get('conclusion')}")
+    window_start = min((ts(e["utc"]) for e in hist), default=NOW) - timedelta(hours=1)    # the period the current history.jsonl covers (older events rotate out)
+    for r in runs:                                      # the other direction: every successful M3 publish job (inside that period) left heartbeats here
         j = publish_job(r)
+        if j and j.get("started_at") and ts(j["started_at"]) < window_start: continue
         if r["name"] == "M2 pipeline" and f"ledger {EXPECT}" in r.get("display_title", "") and j and j.get("conclusion") == "success" and (str(r["id"]), str(r.get("run_attempt") or 1)) not in bound:
             bad(f"H: GitHub run {r['id']} attempt {r.get('run_attempt') or 1} published ledger {EXPECT} successfully but left no heartbeat on its status branch")
     pub_id = origin["details"].get("github_run_id")
     pub_run = check_run(pub_id, origin["details"].get("github_run_attempt"), origin["details"]["code_commit"], f"verified v{origin['version']}") if pub_id else None
     if not pub_id: bad(f"I: verified v{origin['version']} names no GitHub run")
     publisher = [e for e in hist if e["event"] == "FINISHED" and e["run_id"] == origin["run_id"]]
+    if not publisher:                             # history.jsonl keeps the last 500 events: an old publisher (e.g. behind a restore) is in the branch's git history
+        for rev in git(STATUS, "log", "--format=%H", "--", "history.jsonl").split():
+            older = [json.loads(l) for l in git(STATUS, "show", f"{rev}:history.jsonl", check=False).splitlines() if l.strip() and origin["run_id"] in l]
+            publisher = [e for e in older if e["event"] == "FINISHED" and e["run_id"] == origin["run_id"]]
+            if publisher:
+                note(f"H: the publisher's FINISHED heartbeat has rotated out of history.jsonl; found in the status branch's history (commit {rev[:7]})")
+                break
     if not publisher:
         if any(e["run_id"] == origin["run_id"] and e["event"] == "STARTED" for e in hist): warn(f"H: the publishing run {origin['run_id']} has no FINISHED heartbeat (it failed after its atomic verified push); the publication itself is checked above")
         else: bad(f"H: no heartbeat at all for the publishing run {origin['run_id']}")

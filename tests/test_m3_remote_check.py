@@ -99,7 +99,7 @@ def test_the_remote_checker_verifies_a_real_m3_cutover_and_rejects_the_inherited
     assert code == 1 and any("names GitHub run 1 attempt 2, which is not in the run list" in x for x in report["problems"])
     failed = [dict(r, jobs=[dict(r["jobs"][0], conclusion="failure")]) if (r["id"], r.get("run_attempt")) == (1, 1) else r for r in runs]
     code, report = run_checker(tmp_path, data, status, repo, failed, second + timedelta(hours=1))
-    assert code == 1 and any("its GitHub job did not succeed" in x for x in report["problems"])
+    assert code == 0 and any("concluded failure" in w for w in report["warnings"])           # after FINISHED: run health, not a publication fault (cycle 3)
     relabelled = [dict(r, display_title="M2 pipeline: publish, ledger m2") if (r["id"], r.get("run_attempt")) == (1, 1) else r for r in runs]      # an M2 run offered as evidence for M3
     code, report = run_checker(tmp_path, data, status, repo, relabelled, second + timedelta(hours=1))
     assert code == 1 and any("is not an M2-pipeline run of ledger m3" in x for x in report["problems"])
@@ -110,12 +110,15 @@ def test_the_remote_checker_verifies_a_real_m3_cutover_and_rejects_the_inherited
     code, report = run_checker(tmp_path, data, status, repo, overlapping, second + timedelta(hours=1))
     assert code == 0, report["problems"]                                                          # a long, overlapping job of the OTHER ledger is no longer confusing
     # a run that failed right after its atomic verified push (no FINISHED heartbeat): a WARNING about run health, not a failed publication (Codex cycle 1)
-    hist_path = status / "history.jsonl"
-    keep_hist = hist_path.read_text()
-    hist_path.write_text("\n".join(l for l in keep_hist.splitlines() if not ('"FINISHED"' in l and record["run_id"] in l)) + "\n")
-    code, report = run_checker(tmp_path, data, status, repo, runs, second + timedelta(hours=1))
+    never = tmp_path / "status-never"                         # a status branch whose history NEVER held the publisher's FINISHED (deleting it from the working copy
+    shutil.copytree(status, never, ignore=shutil.ignore_patterns(".git"))   # only looks like rotation: the checker then finds it in git history)
+    hist_path = never / "history.jsonl"
+    hist_path.write_text("\n".join(l for l in hist_path.read_text().splitlines() if not ('"FINISHED"' in l and record["run_id"] in l)) + "\n")
+    ident = ["-c", "user.name=multibagger-pipeline", "-c", "user.email=pipeline@users.noreply.github.com"]
+    for cmd in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "heartbeat"]):
+        subprocess.run(["git", *ident, *cmd], cwd=never, check=True, capture_output=True)
+    code, report = run_checker(tmp_path, data, never, repo, runs, second + timedelta(hours=1))
     assert code == 0 and any("has no FINISHED heartbeat" in w for w in report["warnings"]), report
-    hist_path.write_text(keep_hist)
     # the publication's file inventory and scope (Codex cycle 1)
     fresh = data / "data" / "quarterly_engineering_v1" / "freshness.csv"
     keep = fresh.read_bytes()
@@ -251,3 +254,35 @@ def test_regression_a_first_publication_cancelled_after_its_verified_push_is_sou
     code, report = run_checker(tmp_path, data, status, repo, runs, at + timedelta(hours=1))
     assert code == 0, report["problems"]
     assert any("no successful run is recorded" in w for w in report["warnings"]) and any("is held, not released" in w for w in report["warnings"])
+
+
+def test_regression_a_job_cancelled_after_finished_and_a_rotated_publisher_heartbeat_are_sound(cutover, tmp_path, monkeypatch):
+    """Codex cycle 3: (a) a job cancelled AFTER its FINISHED heartbeat failed the audit; (b) once history.jsonl rotated past the publisher (500 events), a sound
+    publication (for example one a restore points back to) failed. Both are run-health facts, not publication faults."""
+    p = cutover
+    repo, sha = main_repo(tmp_path, PC.LM.MODES["m3"].quarterly_policy)
+    monkeypatch.setattr(PC.provenance, "git_provenance", lambda root: provenance.Provenance(commit=sha[:7], source_dirty=False, data_dirty=False))
+    assert PC.cmd_bootstrap(m3_args(p, "bootstrap")) == PC.EXIT_OK
+    p.env.world.advance(days=1)
+    first = p.env.world.clock
+    monkeypatch.setenv("GITHUB_RUN_ID", "1")
+    assert PC.cmd_run(m3_args(p, mode="publish", expect_commit=sha[:7])) == PC.EXIT_OK
+    p.env.world.advance(hours=6)
+    later = p.env.world.clock
+    monkeypatch.setenv("GITHUB_RUN_ID", "2")
+    assert PC.cmd_run(m3_args(p, mode="publish", expect_commit=sha[:7])) == PC.EXIT_OK          # nothing changed
+    runs = [job(1, sha, first, conclusion="cancelled"), job(2, sha, later),
+            {"id": 3, "name": "M2 pipeline watchdog", "head_sha": sha, "head_branch": "main", "conclusion": "success", "created_at": (later + timedelta(minutes=30)).strftime(T), "jobs": []}]
+    data = clone(p.remote, M3_DATA, tmp_path / "data")
+    status = clone(p.remote, M3_STATUS, tmp_path / "status")
+    code, report = run_checker(tmp_path, data, status, repo, runs, later + timedelta(hours=1))
+    assert code == 0 and any("concluded cancelled" in w for w in report["warnings"]), report
+    # (b) the publisher's heartbeats rotate out of history.jsonl; they remain in the branch's git history
+    record = json.loads((data / "data" / "PUBLICATION.json").read_text())
+    lines = [l for l in (status / "history.jsonl").read_text().splitlines() if record["run_id"] not in l]
+    (status / "history.jsonl").write_text("\n".join(lines) + "\n")
+    ident = ["-c", "user.name=multibagger-pipeline", "-c", "user.email=pipeline@users.noreply.github.com"]
+    subprocess.run(["git", *ident, "commit", "-qam", "heartbeat rotation"], cwd=status, check=True, capture_output=True)
+    code, report = run_checker(tmp_path, data, status, repo, runs, later + timedelta(hours=1))
+    assert code == 0, report["problems"]
+    assert any("rotated out of history.jsonl" in n for n in report["notes"])

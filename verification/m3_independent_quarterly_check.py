@@ -185,6 +185,18 @@ VALUE_CODES = {("REPORTED", "Q_REPORTED"), ("REPORTED", "REPORTED"), ("REPORTED"
 TTM_VALUE_CODES = {"TTM_FY_REPORTED", "TTM_FY_PLUS_YTD_DELTA"}
 FLOW = ("revenue", "gross_profit", "operating_income", "net_income", "net_income_incl_nci", "operating_cash_flow", "capex", "eps_diluted", "diluted_shares")
 INSTANT = ("cash", "debt", "equity", "liabilities_and_equity", "total_assets", "total_liabilities")
+# WHICH CONCEPTS MAY STAND FOR A METRIC (docs/M3_METHODOLOGY.md D1, copied here as the written rule; Codex cycle 3: a genuine fact of the wrong concept was accepted)
+REVENUE_CONCEPTS = {"RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet", "RevenueFromContractWithCustomerIncludingAssessedTax",
+                    "SalesRevenueGoodsNet", "HomeBuildingRevenue", "SalesRevenueServicesNet", "RevenuesNetOfInterestExpense", "RealEstateRevenueNet",
+                    "OperatingLeasesIncomeStatementLeaseRevenue"}
+METRIC_CONCEPTS = {"revenue": REVENUE_CONCEPTS, "gross_profit": {"GrossProfit"}, "operating_income": {"OperatingIncomeLoss"}, "net_income": {"NetIncomeLoss"},
+                   "net_income_incl_nci": {"ProfitLoss"}, "operating_cash_flow": {"NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"},
+                   "capex": {"PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets", "PaymentsForCapitalImprovements"},
+                   "eps_diluted": {"EarningsPerShareDiluted"}, "diluted_shares": {"WeightedAverageNumberOfDilutedSharesOutstanding"},
+                   "cash": {"CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"}, "total_assets": {"Assets"},
+                   "total_liabilities": {"Liabilities"}, "liabilities_and_equity": {"LiabilitiesAndStockholdersEquity"},
+                   "equity": {"StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"},
+                   "debt": {"LongTermDebt", "LongTermDebtAndCapitalLeaseObligations"}, "shares_outstanding_cover": {"EntityCommonStockSharesOutstanding"}}
 TTM_EMPTY_OK = {"NOT_ADDITIVE", "TTM_NOT_AVAILABLE", "TTM_CALENDAR_BREAK", "TTM_CONFLICT", "CONCEPT_INCOMPATIBLE", "OUT_OF_LEDGER_SCOPE"}
 
 
@@ -207,6 +219,11 @@ for r in quarterly:
     allowed_codes = {"debt": {f"DEBT_R{k}" for k in (1, 2, 3, 4)}, "cover": {"REPORTED_AT_COVER_DATE"}, "instant": {"REPORTED"},
                      "flow": {"Q_REPORTED", "Q_FROM_YTD", "Q4_DERIVED"} | ({"Q_DERIVED_FROM_STATEMENT", "Q_RESOLVED_BY_STATEMENT"} if r["metric"] == "revenue" else set())}.get(kind, set())
     if r["code"] not in allowed_codes: bad(f"{label}: code {r['code']} is not a valid code for the {kind} metric {r['metric']} (its number would go unverified)"); continue
+    if r["source"] == "REPORTED" and r["concept"] not in METRIC_CONCEPTS.get(r["metric"], set()): bad(f"{label}: the concept {r['concept']} may not stand for {r['metric']}")
+    if r["source"] == "DERIVED" and r["metric"] != "debt" and r["inputs"]:
+        for part in r["inputs"].split(" ; "):
+            concept = part.split("|")[1] if "|" in part else ""
+            if concept and concept not in METRIC_CONCEPTS.get(r["metric"], set()): bad(f"{label}: the traced input concept {concept} may not stand for {r['metric']}")
     if r["source"] == "DERIVED" and not r["inputs"]: bad(f"{label}: a derived value without its traced inputs")
 for r in ttm:
     label = f"{r['ticker']} TTM {r['metric']} {r['fiscal_year_end']} Q{r['fiscal_quarter']}"
@@ -217,6 +234,9 @@ for r in ttm:
     if not finite(r["ttm_value"]): bad(f"{label}: value {r['ttm_value']!r} is not a finite number"); continue
     if r["code"] not in TTM_VALUE_CODES: bad(f"{label}: code {r['code']!r} is not a TTM the checker can verify")
     if not r["inputs"]: bad(f"{label}: a TTM value without its traced inputs")
+    for part in r["inputs"].split(" ; "):
+        concept = part.split("|")[1] if "|" in part else ""
+        if concept and concept not in METRIC_CONCEPTS.get(r["metric"], set()): bad(f"{label}: the traced input concept {concept} may not stand for {r['metric']}")
 by_key = {}
 for r in quarterly: by_key[(r["cik"], r["metric"], r["fiscal_year_end"], r["fiscal_quarter"])] = r
 
@@ -354,7 +374,8 @@ def statement_layout(text, period_end, months):
     rows = page_rows(text)
     if not rows: return [], [], 1.0
     title = rows[0][0][0]
-    scale = 1e6 if "in Millions" in title else 1000.0 if "in Thousands" in title else 1.0
+    m = re.search(r"\$ in (thousands|millions|billions)", title, re.I)       # the DOLLAR scale ("shares in Millions, $ in Thousands" is $ thousands)
+    scale = {"thousands": 1e3, "millions": 1e6, "billions": 1e9}[m.group(1).lower()] if m else 1.0
     groups = [g for g, span in rows[0][1:] for _ in range(span)]
     second = rows[1] if len(rows) > 1 else []
     if second and all(header_date(c) for c, _ in second if c):
@@ -482,6 +503,7 @@ for c in rows(OUT / "calendar.csv"):
     for f in (c.get("flags") or "").split(";"):
         if f.startswith("FY_UNCORROBORATED:") and day(f.split(":", 1)[1]): uncorroborated.setdefault(c["cik"], []).append(day(f.split(":", 1)[1]))
 used_flags = {}
+RECENT_DAYS = 150                                # FP-2 blocking window: recent filings must be settled for a CURRENT company
 HISTORIC_DAYS = 365                              # an undated slot may stand for an OLD filing's period (an honest, labelled gap); a recent filing must have a dated slot
 ttm_slots = {}
 for r in ttm: ttm_slots.setdefault((r["cik"], r["metric"]), set()).add((r["fiscal_year_end"], r["fiscal_quarter"]))
@@ -537,6 +559,14 @@ for cik in sorted(expected_ciks):
             used_flags[(cik, flag)] = used_flags.get((cik, flag), 0) + 1
             checked["before_calendar"] = checked.get("before_calendar", 0) + 1; continue
         bad(f"completeness: company {cik}: the {form} {accn} for the period ending {report} has no published fiscal slot (a period disappeared)")
+    # REQUIRED METRIC (FP-2: revenue): a company published as CURRENT has its revenue settled for every recent original 10-Q, so that quarter's revenue row must
+    # carry a number (Codex cycle 3: a blanked revenue row with an allowed empty code passed)
+    if fresh.get(cik, {}).get("status") == "CURRENT":
+        rev = {day(r["period_end"]): r for r in quarterly if r["cik"] == cik and r["metric"] == "revenue" and r["fiscal_year_end"] and r["period_end"] and r["fiscal_quarter"] != "4"}
+        for accn, (form, report, t) in filings.items():
+            if form != "10-Q" or not report or (AS_OF.date() - day(t[:10])).days > RECENT_DAYS or accn not in with_facts: continue
+            hit = next((r for d, r in rev.items() if abs((d - day(report)).days) <= 7), None)
+            if hit is None or hit["value"] == "": bad(f"completeness: company {cik} is CURRENT but its revenue for the recent 10-Q {accn} (period {report}) is not published")
     # cover-page shares: every original periodic filing whose cover states shares outstanding has a cover row
     cover_accns = {r["accession"] for r in quarterly if r["cik"] == cik and r["metric"] == "shares_outstanding_cover" and r["value"] != ""}   # a NUMERIC cover row (its value is traced in section 7)
     for (concept, unit, accn) in index:

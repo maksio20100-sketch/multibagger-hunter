@@ -192,3 +192,13 @@ def test_regression_a_recent_filing_without_a_usable_report_date_is_blocking_not
         co.fact("OperatingIncomeLoss", date(2026, 7, 1), date(2026, 9, 30), 5.0, "10-Q-nodate", "10-Q")
         f = assess(co, utc(2026, 11, 4) + timedelta(days=20))
         assert f.status != QF.CURRENT and "QUARTER_PERIOD_UNRESOLVED" in codes(f), bad_date
+
+
+def test_regression_an_amendment_a_day_off_its_original_does_not_erase_the_quarter():
+    """Codex cycle 3: the calendar anchored slots on 10-Q/A report dates too, so an amendment one day off its original made the slot ambiguous and blocked a
+    company whose revenue was fine. Two competing ORIGINALS still block (test above)."""
+    co = healthy(open_slots=2)
+    co._filing("10-Q/A", date(2026, 7, 1), date(2026, 8, 20), accn="10-Q-A")
+    co.fact("Revenues", date(2026, 4, 1), date(2026, 6, 30), 200.0, "10-Q-A", "10-Q/A")
+    f = assess(co, utc(2026, 8, 4) + timedelta(days=30))
+    assert f.status == QF.CURRENT and "QUARTER_PERIOD_UNRESOLVED" not in codes(f), f.issues
