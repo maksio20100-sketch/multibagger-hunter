@@ -67,3 +67,31 @@ def scope_problems(mode: Mode, tree_scope: Optional[dict]) -> List[str]:
         return [f"scope mismatch: mode {mode.name} runs scope {mode.scope.scope_id} ({mode.scope.sha256()[:12]}) but the latest checkpoint on {mode.data_branch} was written under "
                 f"{tree_scope.get('scope_id', '?')} ({str(have)[:12]}); refusing to run (use the matching --ledger, or bootstrap a new branch)"]
     return []
+
+
+def _bare(branch: str) -> str:
+    return (branch or "").strip().removeprefix("refs/heads/")
+
+
+def branch_problems(mode: Mode, data_branch: Optional[str] = None, status_branch: Optional[str] = None) -> List[str]:
+    """CROSS-LEDGER WRITE GUARD. A run, bootstrap or watchdog of `mode` may never be pointed at a branch that belongs to another ledger mode, nor use a data branch as a
+    status branch or the other way round, whatever command-line overrides say (--data-branch / --status-branch / --force-new-checkpoint cannot lift this). The scope
+    guard alone is not enough: a cut-over bootstrap deliberately accepts a checkpoint of another scope, so without this check an M3 bootstrap aimed at the M2 data
+    branch would append an M3 checkpoint to it."""
+    problems: List[str] = []
+    data, status = _bare(data_branch or ""), _bare(status_branch or "")
+    data_names = {m.data_branch: m.name for m in MODES.values()}
+    status_names = {m.status_branch: m.name for m in MODES.values()}
+    if data:
+        if data in data_names and data_names[data] != mode.name:
+            problems.append(f"the data branch {data} belongs to ledger mode {data_names[data]}; mode {mode.name} may not use it")
+        if data in status_names:
+            problems.append(f"{data} is a status branch (of mode {status_names[data]}), not a data branch")
+    if status:
+        if status in status_names and status_names[status] != mode.name:
+            problems.append(f"the status branch {status} belongs to ledger mode {status_names[status]}; mode {mode.name} may not use it")
+        if status in data_names:
+            problems.append(f"{status} is a data branch (of mode {data_names[status]}), not a status branch")
+    if data and status and data == status:
+        problems.append("the data branch and the status branch must differ")
+    return problems

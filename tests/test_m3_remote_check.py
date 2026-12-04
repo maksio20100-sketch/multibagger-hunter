@@ -1,0 +1,152 @@
+"""The REAL independent remote checker (verification/m3_independent_remote_check.py) run on fresh clones after a simulated M3 cutover: bootstrap, a first publish, an
+idempotent second publish, an M2 run of the same workflow in between, and the watchdog. Codex (2026-12-04) found that the script could not verify a valid M3 publication
+(wrong dataset folder, the seed-notice commit, the heartbeat's `ledger` field, the latest healthy run taken for the publisher); the 2026-12-02 rehearsal had not run it."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import provenance  # noqa: E402
+from test_cutover import M3_DATA, M3_STATUS, cutover, m3_args  # noqa: E402,F401  (cutover is a fixture)
+from test_git_target import git  # noqa: E402
+from test_pipeline_cloud_script import PC  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+CHECKER = ROOT / "verification" / "m3_independent_remote_check.py"
+T = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def main_repo(tmp_path, qpolicy):
+    """A stand-in for the main branch: the workflow and both policy files at the source commit the pipeline reports."""
+    repo = tmp_path / "main"
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    (repo / "config").mkdir()
+    shutil.copyfile(ROOT / ".github" / "workflows" / "pipeline.yml", repo / ".github" / "workflows" / "pipeline.yml")
+    shutil.copyfile(ROOT / "config" / "freshness_policy.json", repo / "config" / "freshness_policy.json")
+    shutil.copyfile(qpolicy, repo / "config" / "quarterly_freshness_policy.json")
+    env = dict(os.environ, GIT_AUTHOR_NAME="owner", GIT_AUTHOR_EMAIL="o@example.invalid", GIT_COMMITTER_NAME="owner", GIT_COMMITTER_EMAIL="o@example.invalid")
+    for cmd in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "source"]):
+        subprocess.run(["git", *cmd], cwd=repo, check=True, env=env, capture_output=True)
+    return repo, subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def job(run_id, sha, at, name="M2 pipeline", conclusion="success"):
+    return {"id": run_id, "name": name, "head_sha": sha, "head_branch": "main", "conclusion": conclusion, "created_at": (at - timedelta(minutes=2)).strftime(T),
+            "jobs": [{"name": "publish", "conclusion": conclusion, "started_at": (at - timedelta(minutes=1)).strftime(T), "completed_at": (at + timedelta(minutes=1)).strftime(T)}]}
+
+
+def clone(remote, branch, dest):
+    subprocess.run(["git", "clone", "-q", "--branch", branch, "--single-branch", str(remote), str(dest)], check=True, capture_output=True)
+    return dest
+
+
+def run_checker(tmp_path, data, status, main, runs, now):
+    (tmp_path / "runs.json").write_text(json.dumps(runs))
+    env = dict(os.environ, LEDGER_FOLDER="ledger_engineering_v2", KNOWN_COMMITS="", FIRST_PUBLISHED="")
+    proc = subprocess.run([sys.executable, "-I", str(CHECKER), str(data), str(status), str(main), str(tmp_path / "runs.json"), now.strftime(T)],
+                          capture_output=True, text=True, env=env)
+    assert proc.stdout, proc.stderr[-2000:]
+    return proc.returncode, json.loads(proc.stdout)
+
+
+def test_the_remote_checker_verifies_a_real_m3_cutover_and_rejects_the_inherited_m2_record(cutover, tmp_path, monkeypatch):
+    p = cutover
+    repo, sha = main_repo(tmp_path, PC.LM.MODES["m3"].quarterly_policy)
+    monkeypatch.setattr(PC.provenance, "git_provenance", lambda root: provenance.Provenance(commit=sha[:7], source_dirty=False, data_dirty=False))
+    assert PC.cmd_bootstrap(m3_args(p, "bootstrap")) == PC.EXIT_OK
+    runs = []
+    p.env.world.advance(days=1)
+    first = p.env.world.clock
+    assert PC.cmd_run(m3_args(p, mode="publish", expect_commit=sha[:7])) == PC.EXIT_OK                          # the first M3 publication
+    runs.append(job(1, sha, first))
+    p.env.world.advance(hours=6)
+    runs.append(job(2, sha, p.env.world.clock))                                             # an M2 run of the same workflow: no heartbeat on the M3 status branch
+    assert PC.cmd_run(p.args("run", ledger="m2", mode="publish", expect_commit=sha[:7])) == PC.EXIT_OK
+    p.env.world.advance(hours=6)
+    second = p.env.world.clock
+    assert PC.cmd_run(m3_args(p, mode="publish", expect_commit=sha[:7])) == PC.EXIT_OK                          # nothing changed: nothing republished
+    runs.append(job(3, sha, second))
+    runs.append({"id": 4, "name": "M2 pipeline watchdog", "head_sha": sha, "head_branch": "main", "conclusion": "success",
+                 "created_at": (second + timedelta(minutes=30)).strftime(T), "jobs": []})
+    data = clone(p.remote, M3_DATA, tmp_path / "data")
+    status = clone(p.remote, M3_STATUS, tmp_path / "status")
+    record = json.loads((data / "data" / "PUBLICATION.json").read_text())
+    beat = json.loads((status / "heartbeat.json").read_text())
+    assert beat["last_success"]["run_id"] != record["run_id"]                               # the latest healthy run is NOT the publisher (the old script's assumption)
+    code, report = run_checker(tmp_path, data, status, repo, runs, second + timedelta(hours=1))
+    assert code == 0 and report["problems"] == [], report["problems"]
+    assert any("1 GitHub publish runs belong to the other ledger" in n for n in report["notes"])
+    # the inherited M2 record (no folders) is never accepted as an M3 publication
+    (data / "data" / "PUBLICATION.json").write_text(json.dumps({k: v for k, v in record.items() if k != "folders"}))
+    code, report = run_checker(tmp_path, data, status, repo, runs, second + timedelta(hours=1))
+    assert code == 1 and any("not an M3 publication" in x for x in report["problems"])
+    (data / "data" / "PUBLICATION.json").write_text(json.dumps(record))
+    # a heartbeat that no GitHub job accounts for, and a publishing job GitHub reports as failed
+    code, report = run_checker(tmp_path, data, status, repo, [r for r in runs if r["id"] != 3], second + timedelta(hours=1))
+    assert code == 1 and any("lies in 0 GitHub publish job windows" in x for x in report["problems"])
+    failed = [dict(r, jobs=[dict(r["jobs"][0], conclusion="failure")]) if r["id"] == 1 else r for r in runs]
+    code, report = run_checker(tmp_path, data, status, repo, failed, second + timedelta(hours=1))
+    assert code == 1 and any("concluded failure" in x for x in report["problems"])
+    # a quarterly file changed after verification
+    q = data / "data" / "quarterly_engineering_v1" / "quarterly.csv"
+    q.write_text(q.read_text() + "\n")
+    code, report = run_checker(tmp_path, data, status, repo, runs, second + timedelta(hours=1))
+    assert code == 1 and any("quarterly/quarterly.csv does not match" in x for x in report["problems"])
+
+
+def test_recovery_restore_local_puts_an_earlier_verified_version_back_and_the_remote_checker_verifies_it(cutover, tmp_path, monkeypatch):
+    """Codex finding (2026-12-04): section 4 had no way to undo a gate-passed bad publication. `restore-local` appends a verified record that puts an earlier version
+    back (same checkpoint, byte-identical published data), offline, as one fast-forward the owner pushes; the independent remote check then verifies it."""
+    import argparse
+    p = cutover
+    repo, sha = main_repo(tmp_path, PC.LM.MODES["m3"].quarterly_policy)
+    monkeypatch.setattr(PC.provenance, "git_provenance", lambda root: provenance.Provenance(commit=sha[:7], source_dirty=False, data_dirty=False))
+    assert PC.cmd_bootstrap(m3_args(p, "bootstrap")) == PC.EXIT_OK
+    p.env.world.advance(days=1)
+    good_at = p.env.world.clock
+    assert PC.cmd_run(m3_args(p, mode="publish", expect_commit=sha[:7])) == PC.EXIT_OK            # v2: the good publication
+    good = {n: git(p.remote, "show", f"{M3_DATA}:data/{n}") for n in ("quarterly_engineering_v1/quarterly.csv", "annual_engineering_v1/annual.csv")}
+    cik = p.env.ciks[0]
+    p.env.world.add_filing(cik, f"Q4-{cik}", form="10-Q", filed="2026-12-02", report="2026-10-31", accepted="2026-12-02T12:00:00.000Z", facts=[(999, "2026-08-01", "2026-10-31")])
+    p.env.world.advance(days=2)
+    bad_at = p.env.world.clock
+    assert PC.cmd_run(m3_args(p, mode="publish", expect_commit=sha[:7])) == PC.EXIT_OK            # v3: suppose this one is wrong
+    assert json.loads(git(p.remote, "show", f"{M3_DATA}:data/PUBLICATION.json"))["verified_version"] == 3
+    m2_heads = {b: p.head(b) for b in ("data", "status/m2-pipeline")}
+    # the owner's machine: a full clone, main checked out
+    local = tmp_path / "owner"
+    subprocess.run(["git", "clone", "-q", str(p.remote), str(local)], check=True, capture_output=True)
+    subprocess.run(["git", "branch", "-q", M3_DATA, f"origin/{M3_DATA}"], cwd=local, check=True, capture_output=True)
+    ns = lambda **kw: argparse.Namespace(**dict(dict(repo_dir=local, data_branch="", ledger="m3", to_version=2, reason="v3 published a wrong quarter"), **kw))  # noqa: E731
+    assert PC.cmd_restore_local(ns(to_version=3)) == PC.EXIT_PREFLIGHT                         # not EARLIER than the latest
+    assert PC.cmd_restore_local(ns(to_version=9)) == PC.EXIT_PREFLIGHT                         # not on the branch
+    assert PC.cmd_restore_local(ns(reason=" ")) == PC.EXIT_PREFLIGHT                           # a reason is required
+    assert PC.cmd_restore_local(ns(to_version=1)) == PC.EXIT_PREFLIGHT                         # v1 is the M2 record the M3 branch inherited: never restored as M3
+    p.env.world.advance(hours=1)
+    assert PC.cmd_restore_local(ns()) == PC.EXIT_OK
+    pushed = subprocess.run(["git", "push", "-q", "origin", f"{M3_DATA}:{M3_DATA}"], cwd=local, capture_output=True, text=True)   # GitHub Desktop: a plain push
+    assert pushed.returncode == 0, pushed.stderr
+    record = json.loads(git(p.remote, "show", f"{M3_DATA}:data/PUBLICATION.json"))
+    assert (record["verified_version"], record["restored_from_version"]) == (4, 2)
+    assert {n: git(p.remote, "show", f"{M3_DATA}:data/{n}") for n in good} == good                    # byte-identical to what v2 published
+    assert {b: p.head(b) for b in m2_heads} == m2_heads                                                # M2 untouched
+    runs = [job(1, sha, good_at), job(2, sha, bad_at),
+            {"id": 3, "name": "M2 pipeline watchdog", "head_sha": sha, "head_branch": "main", "conclusion": "success",
+             "created_at": (bad_at + timedelta(minutes=30)).strftime(T), "jobs": []}]
+    data = clone(p.remote, M3_DATA, tmp_path / "data")
+    status = clone(p.remote, M3_STATUS, tmp_path / "status")
+    code, report = run_checker(tmp_path, data, status, repo, runs, bad_at + timedelta(hours=2))
+    assert code == 0 and report["problems"] == [], report["problems"]
+    assert any("RESTORES v2 (replacing v3)" in n for n in report["notes"])
+    # a pushed restore cannot be faked: a record that claims to restore v2 but serves other data fails
+    q = data / "data" / "quarterly_engineering_v1" / "quarterly.csv"
+    q.write_text(q.read_text() + "\n")
+    code, report = run_checker(tmp_path, data, status, repo, runs, bad_at + timedelta(hours=2))
+    assert code == 1

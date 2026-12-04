@@ -139,12 +139,45 @@ def _capture_ids(captures: List[Dict[str, str]], cik10: str) -> List[str]:
     return sorted(c["snapshot_id"] for c in captures if c["cik"] == cik10)
 
 
+_RETRIEVED_CACHE: Dict[Tuple[str, float], Dict[Tuple[str, str], datetime]] = {}
+
+
+def capture_retrieval_times(ledger_dir: Path) -> Dict[Tuple[str, str], datetime]:
+    """(snapshot id, cik) -> the moment the LAST raw document of that capture was retrieved (sources.csv). A run gives every capture the run's START time as its
+    snapshot id, but a company polled twenty minutes into the run was not known at the start."""
+    path = Path(ledger_dir) / "sources.csv"
+    if not path.exists():
+        return {}
+    key = (str(path.resolve()), path.stat().st_mtime)
+    if key not in _RETRIEVED_CACHE:
+        out: Dict[Tuple[str, str], datetime] = {}
+        for r in ledger.read_csv(path):
+            try:
+                t = datetime.strptime(r.get("retrieved_utc", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            k = (r["snapshot_id"], r["cik"])
+            if k not in out or t > out[k]:
+                out[k] = t
+        _RETRIEVED_CACHE.clear()
+        _RETRIEVED_CACHE[key] = out
+    return _RETRIEVED_CACHE[key]
+
+
+def capture_time(snapshot_id: str, cik10: str, retrieved: Dict[Tuple[str, str], datetime]) -> datetime:
+    """When a capture became KNOWN: never before its snapshot id, and never before the retrieval of its last document."""
+    at = snapshot_time(snapshot_id)
+    got = retrieved.get((snapshot_id, cik10))
+    return got if got is not None and got > at else at
+
+
 def load_company_view(ledger_dir: Path, cik10: str, as_of: AsOf, seed: str, captures: List[Dict[str, str]],
                       events: Dict[Tuple[str, str], List[Dict[str, str]]], taxonomies: Tuple[str, ...] = ("us-gaap",),
                       include_instants: bool = False) -> CompanyView:
     ledger_dir = Path(ledger_dir)
     caps = _capture_ids(captures, cik10)
-    seen = [s for s in caps if snapshot_time(s) <= as_of.at]
+    retrieved = capture_retrieval_times(ledger_dir)
+    seen = [s for s in caps if capture_time(s, cik10, retrieved) <= as_of.at]     # a capture counts from the moment its documents were in hand
     upto = seen[-1] if seen else ""
     if not upto and as_of.basis == OBSERVED:
         return CompanyView(cik10, as_of, seed, "", [], [])
@@ -161,7 +194,7 @@ def load_company_view(ledger_dir: Path, cik10: str, as_of: AsOf, seed: str, capt
         accepted = ledger_scope.known_at(row, strict=True)
         prior = accepted_by_accn.get(row["accession_number"])
         accepted_by_accn[row["accession_number"]] = accepted if prior is None or (accepted and accepted < prior) else prior
-        seen_at = snapshot_time(state.first_seen)
+        seen_at = capture_time(state.first_seen, cik10, retrieved)
         visible = (accepted is not None and accepted <= as_of.at) if as_of.basis == ACCEPTANCE else seen_at <= as_of.at
         if visible:
             visible_filings.append(dict(row, _accepted=accepted.strftime("%Y-%m-%dT%H:%M:%SZ") if accepted else "", _first_seen=state.first_seen))
@@ -183,7 +216,7 @@ def load_company_view(ledger_dir: Path, cik10: str, as_of: AsOf, seed: str, capt
             if accepted > as_of.at:
                 continue
         else:
-            if snapshot_time(state.first_seen) > as_of.at:
+            if capture_time(state.first_seen, cik10, retrieved) > as_of.at:
                 continue
         start, end = parse_day(row["start"]), parse_day(row["end"])
         try:

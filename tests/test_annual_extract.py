@@ -506,3 +506,31 @@ def test_a_statement_read_after_the_pipeline_saw_the_filing_arrive_is_observed(t
     assert later["origin"] == "OBSERVED" and later["revenue_code"] == "VERIFIED_FROM_STATEMENT"
     stale = [r for r in annual(env, "2026-12-05T00:00:00Z", checks=check("2026-12-01T00:00:00Z"))[c10].rows if r["period_end"] == "2026-12-31"][0]
     assert stale["origin"] == "RECONSTRUCTED"                                         # a statement dated before we even saw the filing cannot be "observed"
+
+
+def test_regression_a_capture_counts_from_when_its_documents_were_retrieved_not_from_the_runs_start(tmp_path):
+    """Codex finding (2026-12-04): every capture of a run carries the run's START time as its snapshot id, so a historical replay at a moment between the start and the
+    company's actual retrieval saw a correction the pipeline did not have yet. A capture now counts from the latest retrieval of its documents (sources.csv)."""
+    import csv as _csv
+    from datetime import timedelta
+    env, cik, c10 = seeded(tmp_path)
+    old = str(1000 + cik % 7)
+    env.world.change_fact(cik, f"K-{cik}-0", 5555)                        # a correction to an already-accepted filing
+    env.next_day(36)
+    env.run()
+    sources = env.ledger_dir / "sources.csv"
+    rows_ = list(_csv.DictReader(open(sources, newline="", encoding="utf-8")))
+    snap = max(r["snapshot_id"] for r in rows_ if r["cik"] == c10)
+    start = AE.snapshot_time(snap)
+    late = (start + timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for r in rows_:
+        if r["snapshot_id"] == snap and r["cik"] == c10:
+            r["retrieved_utc"] = late                                      # this company was polled twenty minutes into the run
+    with open(sources, "w", newline="", encoding="utf-8") as f:
+        w = _csv.DictWriter(f, list(rows_[0].keys()), lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows_)
+    at = lambda minutes: (start + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    for basis in (AE.ACCEPTANCE, AE.OBSERVED):
+        assert annual(env, at(10), basis)[c10].rows[0]["revenue"] == old, basis          # the run had started, but this company's documents were not in hand
+        assert annual(env, at(30), basis)[c10].rows[0]["revenue"] == "5555", basis

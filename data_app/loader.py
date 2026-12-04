@@ -56,12 +56,38 @@ def read_bytes(source: str, name: str, subdir: str = "data/annual_engineering_v1
     return path.read_bytes()
 
 
-def load(source: str) -> Dict[str, Any]:
-    csvs = {n: pd.read_csv(io.BytesIO(read_bytes(source, n)), dtype=str, keep_default_na=False) for n in (ANNUAL, QUALITY, ISSUES)}
-    manifest = json.loads(read_bytes(source, MANIFEST))
+# Which ledger a verified publication belongs to, from its PUBLICATION.json: the M2 record has no `folders` (it predates them); every other ledger names its folders.
+LEDGER_FOLDERS = {"ledger_engineering_v1": "m2", "ledger_engineering_v2": "m3"}
+DEFAULT_ANNUAL_DIR = "data/annual_engineering_v1"
+
+
+def publication_ledger(publication: Dict[str, Any]) -> str:
+    folders = publication.get("folders")
+    if not folders:
+        return "m2"
+    return LEDGER_FOLDERS.get(str(folders.get("ledger", "")), "unknown")
+
+
+def load(source: str, expected_ledger: str = "m2") -> Dict[str, Any]:
+    """Read the verified dataset of the EXPECTED ledger (m2 or m3). A branch whose verified record belongs to another ledger is refused: the bootstrapped M3 branch
+    carries the inherited M2 record until its first M3 publication, and showing that as "verified" to an M3 reader would mislabel M2 data (Codex review 2026-12-04)."""
+    expected = (expected_ledger or "m2").strip().lower()
     publication: Optional[Dict[str, Any]]
     try:
         publication = json.loads(read_bytes(source, PUBLICATION))
     except DataUnavailable:
         publication = None
-    return {"annual": csvs[ANNUAL], "quality": csvs[QUALITY], "issues": csvs[ISSUES], "manifest": manifest, "publication": publication}
+    subdir = DEFAULT_ANNUAL_DIR
+    if publication is not None:
+        found = publication_ledger(publication)
+        if found != expected:
+            raise DataUnavailable(f"this branch's verified publication (v{publication.get('verified_version', '?')}) belongs to ledger {found}, not to the expected ledger "
+                                  f"{expected}; nothing is shown (set DATA_LEDGER if you meant {found})")
+        annual_folder = str((publication.get("folders") or {}).get("annual") or "")
+        if annual_folder:
+            if "/" in annual_folder or ".." in annual_folder:
+                raise DataUnavailable("the publication names an invalid dataset folder")
+            subdir = f"data/{annual_folder}"
+    csvs = {n: pd.read_csv(io.BytesIO(read_bytes(source, n, subdir)), dtype=str, keep_default_na=False) for n in (ANNUAL, QUALITY, ISSUES)}
+    manifest = json.loads(read_bytes(source, MANIFEST, subdir))
+    return {"annual": csvs[ANNUAL], "quality": csvs[QUALITY], "issues": csvs[ISSUES], "manifest": manifest, "publication": publication, "ledger": expected}

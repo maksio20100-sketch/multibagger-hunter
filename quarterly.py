@@ -480,16 +480,27 @@ class Builder:
             # method A is independent only when the four discrete quarters are all DIRECTLY reported
             qrows = [quarters.get((year.end, k)) for k in range(slot, 0, -1)] + [quarters.get((prior.end, k)) for k in range(4, slot, -1)]
             window_issue = ["QUARTER_CHECK_ISSUE_IN_WINDOW"] if any(r is not None and (r.code == "Q_CONFLICT" or r.check == "INDEPENDENT_DISAGREE") for r in qrows) else []
+            vintage_flags: List[str] = []
             if all(r is not None and r.code == "Q_REPORTED" and r.concept == concept for r in qrows):
                 qfacts = [self.fact_at(self.value_fact(metric_name, r.pid, concept)[0], label) for r in qrows]    # the quarters at the SAME vintage as the cumulative figures
                 total = sum(f.value for f in qfacts)
                 if abs(total - value) <= self.tol(qfacts + used):
-                    check = "TTM_CHECK_INDEPENDENT_AGREE"
+                    check, vintage_flags = self._published_agreement(metric_name, qrows, concept, value, used)
                 else:
                     self.ttm_rows.append(Row(metric_name, pid, None, "TTM_CONFLICT", flags=["QUARTERS_DISAGREE_WITH_CUMULATIVE"], period_end=end))
                     continue
             self._ttm_row(metric_name, pid, year, end, value, "TTM_FY_PLUS_YTD_DELTA", concept, used, ["FY(prior)", f"YTD({cum})", f"YTD({cum}, prior)"], check,
-                          window_issue + (["VINTAGE_ORIGINAL"] if label == "ORIGINAL" else []))
+                          window_issue + (["VINTAGE_ORIGINAL"] if label == "ORIGINAL" else []) + vintage_flags)
+
+    def _published_agreement(self, metric_name: str, qrows: List[Row], concept: str, value: float, used: List[Fact]) -> Tuple[str, List[str]]:
+        """The quarters agreed with the cumulative figures at ONE vintage. TTM_CHECK_INDEPENDENT_AGREE is claimed only if the four quarters AS PUBLISHED in this dataset add up
+        to the TTM value AS PUBLISHED (docs/M3_METHODOLOGY.md: reported quarters against reported cumulative figures). Otherwise the agreement held only at another vintage
+        (a restatement of the cumulative figure that the published quarters do not reflect, or the other way round): the row says TTM_CHECK_NOT_INDEPENDENT and
+        CHECK_AT_OTHER_VINTAGE, and its value is unchanged."""
+        current = [self.value_fact(metric_name, r.pid, concept)[0] for r in qrows]
+        if all(r.value is not None for r in qrows) and abs(sum(r.value for r in qrows) - value) <= self.tol(current + used):
+            return "TTM_CHECK_INDEPENDENT_AGREE", []
+        return "TTM_CHECK_NOT_INDEPENDENT", ["CHECK_AT_OTHER_VINTAGE"]
 
     def _ttm_fy(self, metric_name: str, year: FC.FiscalYear, quarters: Dict[Tuple[date, int], Row], pid: FC.PeriodId, end: date) -> None:
         fy = self.value_fact(metric_name, self.year_pids(year)["FY"])
@@ -497,17 +508,17 @@ class Builder:
             self.ttm_rows.append(Row(metric_name, pid, None, "TTM_NOT_AVAILABLE", flags=["FY_NOT_REPORTED"], period_end=end))
             return
         fact, _ = fy
-        check = "TTM_CHECK_NOT_INDEPENDENT"
+        check, flags = "TTM_CHECK_NOT_INDEPENDENT", []
         qrows = [quarters.get((year.end, k)) for k in (1, 2, 3, 4)]
         if all(r is not None and r.code == "Q_REPORTED" and r.concept == fact.concept for r in qrows):
             label, vset = self.vintage_set([fact] + [self.value_fact(metric_name, r.pid, fact.concept)[0] for r in qrows])
             fact_v, qfacts = vset[0], vset[1:]
             if abs(sum(f.value for f in qfacts) - fact_v.value) <= self.tol([fact_v] + qfacts):
-                check = "TTM_CHECK_INDEPENDENT_AGREE"
+                check, flags = self._published_agreement(metric_name, qrows, fact.concept, fact.value, [fact])     # the value published is the LATEST annual figure
             else:
                 self.ttm_rows.append(Row(metric_name, pid, None, "TTM_CONFLICT", flags=["QUARTERS_DISAGREE_WITH_FY"], period_end=end))
                 return
-        self._ttm_row(metric_name, pid, year, end, fact.value, "TTM_FY_REPORTED", fact.concept, [fact], ["FY"], check)
+        self._ttm_row(metric_name, pid, year, end, fact.value, "TTM_FY_REPORTED", fact.concept, [fact], ["FY"], check, flags)
 
     def _ttm_row(self, metric_name: str, pid: FC.PeriodId, year: FC.FiscalYear, end: date, value: float, code: str, concept: str, used: List[Fact], roles: List[str],
                  check: str, extra_flags: Optional[List[str]] = None) -> None:

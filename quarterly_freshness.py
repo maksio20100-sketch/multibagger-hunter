@@ -8,6 +8,8 @@ Layers, kept apart so a person can tell what happened:
   INGESTION_FACTS_MISSING   a filing is in the filing list but the SEC company facts hold no facts for it after the grace period: an SEC-side lag;
   QUARTER_REVENUE_MISSING / QUARTER_REVENUE_AMBIGUOUS / QUARTER_REVENUE_UNVERIFIED
                             facts for the filing exist but the required metric is absent, ambiguous, or (latest filing only) a rule pick no income statement has confirmed.
+  QUARTER_PERIOD_UNRESOLVED facts for the filing exist but its period is not on the company's fiscal calendar (for example two report dates compete for one quarter), so
+                            the quarter cannot be published: the company is not CURRENT (fail closed; before 2026-12-04 such a filing was skipped silently).
 Our own polling failures stay company states in the pipeline gate (FAILED, STALE, PENDING_FACTS) and are never mixed with these.
 `LATE_FOR_CATEGORY` (the stricter accelerated-filer deadline, inferred from the public float), `HISTORIC_FACTS_GAP` and `OLDER_REVENUE_GAP` (gaps in filings older than
 `blocking_window_days`) are information only: an old gap is recorded, it does not block.
@@ -29,7 +31,7 @@ CURRENT, LAGGING, OVERDUE, STALE, DEREGISTERED = "CURRENT", "LAGGING", "OVERDUE"
 PRIORITY = (DEREGISTERED, OVERDUE, STALE, LAGGING)
 DEREGISTRATION_FORMS = ("25", "25-NSE", "15-12B", "15-12G", "15-15D", "15F-12B", "15F-12G")
 BLOCKING = ("STALE_FILINGS", "FILING_OVERDUE", "COMPANY_DEREGISTERED", "INGESTION_FACTS_MISSING", "QUARTER_REVENUE_MISSING", "QUARTER_REVENUE_AMBIGUOUS",
-            "QUARTER_REVENUE_UNVERIFIED", "QUARTER_REVENUE_STATEMENT_CONFLICT")
+            "QUARTER_REVENUE_UNVERIFIED", "QUARTER_REVENUE_STATEMENT_CONFLICT", "QUARTER_PERIOD_UNRESOLVED")
 
 
 @dataclass(frozen=True)
@@ -159,7 +161,16 @@ def assess_company(view: AE.CompanyView, ticker: str, calendar: FC.Calendar, pol
         period = AE.parse_day(f.get("report_date", ""))
         if "revenue" in policy.required_metrics and period is not None:
             state = revenue_status.get(period)
+            if state is None:                      # the report date may differ from the calendar's period end by a few days (52/53-week years)
+                near = sorted((abs((end - period).days), end) for end in revenue_status if abs((end - period).days) <= 3)
+                state = revenue_status[near[0][1]] if near else None
             if state is None:
+                # FAIL CLOSED: a periodic filing with facts whose period is not on the company's calendar (two report dates competing for one quarter, a fiscal
+                # transition the calendar could not place) would otherwise vanish from the dataset without a word, and the company would still say CURRENT.
+                ambiguous = any(abs((end - period).days) <= 7 for end in getattr(calendar, "ambiguous_quarter_ends", []) or [])
+                bucket.append(("QUARTER_PERIOD_UNRESOLVED" if recent else "OLDER_REVENUE_GAP",
+                               f"{f['form']} {f['accession_number']} period {period}: the period is not on the fiscal calendar"
+                               + (" (two report dates compete for one quarter)" if ambiguous else "") + ", so its revenue cannot be published"))
                 continue
             if state.startswith("AMBIGUOUS") or state.startswith("COMPONENT_ONLY"):
                 bucket.append(("QUARTER_REVENUE_AMBIGUOUS" if recent else "OLDER_REVENUE_GAP", f"{f['form']} period {period}: {state}"))

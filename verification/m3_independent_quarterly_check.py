@@ -13,6 +13,17 @@ named by SHA-256 in the ledger's sources.csv), then recomputes it with its own a
   4. RULES: EPS and weighted shares are never derived; DEBT_NOT_REPORTED and every empty-code row has an empty value (nothing is zero by default); a check claimed INDEPENDENT rests on
      directly reported quarters in the same dataset; Q4_CHECK_NOT_INDEPENDENT is used where Q2 or Q3 was derived; no row of a company with an open freshness issue says CURRENT.
   5. PRECISION: where a reported and a derived value are said to AGREE, they differ by at most half the sum of the inputs' rounding quanta (inferred from the values).
+  6. COMPLETENESS (independent of the builder's own manifest): every required output file exists and is fingerprinted; the companies are exactly those the ledger holds raw
+     documents for; every company has rows for every metric; the flow metrics share one set of fiscal slots and so do the balance-sheet metrics; no key is published twice;
+     every original XBRL 10-Q/10-K the raw filing list shows (accepted by the as-of moment, inside the company's published history) has a published fiscal slot ending
+     within 7 days of its report date (a period that silently disappeared fails here; only a filing accepted more than 365 days before the as-of moment may instead be
+     covered by an undated, labelled slot of its fiscal year); TTM rows exist for every dated flow slot after the first fiscal year and only for published slots.
+  7. INSTANT and COVER rows (balance-sheet values, reported debt, cover-page shares): a raw fact with that concept, unit, accession and value, without a start date, ending within
+     3 days of the row's date, accepted by the as-of moment.
+  8. STATEMENT rows (revenue taken from the filed income statement): the statement-check file is the one the manifest names; the accession's check row has that period and value;
+     the stored statement page (by SHA-256) is in the evidence and shows the number (or every added segment number); the filing was accepted by the as-of moment.
+  9. TTM AGREEMENT: a TTM value labelled TTM_CHECK_INDEPENDENT_AGREE equals the sum of the four published, directly reported quarters of its window (within the rounding of
+     the quarters and of the TTM's own traced inputs).
 Exit code 1 if anything fails.
 """
 import csv, gzip, hashlib, json, re, sys
@@ -52,7 +63,13 @@ def quantum(v):
 
 
 # ---- 1. manifest ------------------------------------------------------------------------------------------------------------------------------------
+REQUIRED = ("quarterly.csv", "ttm.csv", "calendar.csv", "freshness.csv", "checks.csv", "issues.csv", "unreliable_inputs.csv")
+missing_files = [n for n in REQUIRED if n not in manifest.get("outputs", {}) or not (OUT / n).exists()]
+if missing_files:
+    print(json.dumps({"notes": [], "problems": [f"completeness: required output {n} is missing or not fingerprinted in the manifest" for n in missing_files]}, indent=1))
+    sys.exit(1)
 for name, want in manifest["outputs"].items():
+    if not (OUT / name).exists(): bad(f"manifest: {name} is listed but missing"); continue
     if sha((OUT / name).read_bytes()) != want: bad(f"manifest: {name} does not match its recorded SHA-256")
 
 
@@ -71,8 +88,14 @@ sources = rows(LED / "sources.csv")
 # Every raw document the pipeline stored for a company up to the as-of moment (the seed's AND those of later captures: a filing that arrived after the seed lives only in a later document).
 as_of_id = AS_OF.strftime("%Y%m%dT%H%M%SZ")
 facts_shas, sub_shas = {}, {}
+def known_at(s):
+    """a stored document counts from its capture's snapshot id or its own retrieval time, whichever is LATER (a run gives every capture the run's start time)"""
+    t = s["snapshot_id"][:4] + "-" + s["snapshot_id"][4:6] + "-" + s["snapshot_id"][6:11] + ":" + s["snapshot_id"][11:13] + ":" + s["snapshot_id"][13:]
+    return max(t, s.get("retrieved_utc") or "")
+
+
 for s in sources:
-    if s["snapshot_id"] > as_of_id: continue
+    if known_at(s) > AS_OF.strftime(T): continue
     if s["kind"] == "companyfacts": facts_shas.setdefault(s["cik"], []).append(s["sha256"])
     elif s["kind"] in ("submissions", "submissions_page"): sub_shas.setdefault(s["cik"], []).append(s["sha256"])
 _cache = {}
@@ -219,6 +242,134 @@ for r in ttm:
             if row is None or row["code"] != "Q_REPORTED": bad(f"{label}: claims an independent TTM check but quarter {fye} Q{q} is not directly reported")
     checked["ttm"] += 1
 
+# ---- 7. instant and cover rows -------------------------------------------------------------------------------------------------------------------------
+checked["instant"] = 0
+for r in quarterly:
+    if r["source"] != "REPORTED" or not (r["code"] in ("REPORTED", "REPORTED_AT_COVER_DATE") or r["code"].startswith("DEBT_R")) or r["value"] == "":
+        continue
+    label = f"{r['ticker']} {r['metric']} {r['period_end']}"
+    unit = "shares" if r["metric"] == "shares_outstanding_cover" else "USD"
+    index, accepted = raw_facts(r["cik"])
+    fact = None
+    for e in index.get((r["concept"], unit, r["accession"]), []):
+        if not e.get("start") and abs(float(e["val"]) - float(r["value"])) < 1e-9 and r["period_end"] and abs((day(e["end"]) - day(r["period_end"])).days) <= 3:
+            fact = e
+    if fact is None: bad(f"{label}: no raw instant fact {r['concept']} = {r['value']} in {r['accession']} at that date")
+    elif accepted.get(r["accession"], "9999") > AS_OF.strftime(T): bad(f"{label}: accession accepted after the as-of moment")
+    checked["instant"] += 1
+
+# ---- 8. statement rows -------------------------------------------------------------------------------------------------------------------------------
+statement_rows = [r for r in quarterly if r["source"] == "STATEMENT"]
+checked["statement"] = 0
+if statement_rows:
+    sc_path = OUT / "statement_checks_quarterly.csv"
+    if not sc_path.exists(): bad("statement: rows taken from income statements but statement_checks_quarterly.csv is missing")
+    else:
+        if sha(sc_path.read_bytes()) != manifest["inputs"].get("statement_checks_sha256"): bad("statement: statement_checks_quarterly.csv is not the file the manifest names")
+        by_accn = {}
+        for c in rows(sc_path): by_accn.setdefault(c["accession"], []).append(c)
+        for r in statement_rows:
+            label = f"{r['ticker']} {r['metric']} {r['period_end']} (statement)"
+            cands = [c for c in by_accn.get(r["accession"], []) if c["status"] in ("STATEMENT_ROW", "DERIVED_SEGMENT_SUM") and c["period_end"] and r["period_end"]
+                     and abs((day(c["period_end"]) - day(r["period_end"])).days) <= 3 and c["value_usd"] and abs(float(c["value_usd"]) - float(r["value"])) < 0.5]
+            if r["metric"] != "revenue": bad(f"{label}: only revenue may come from a statement")
+            if not cands: bad(f"{label}: no statement check of {r['accession']} has this period and value"); continue
+            c = cands[0]
+            page = EV / "blobs" / f"{c['page_sha256']}.gz"
+            if not page.exists(): bad(f"{label}: the statement page {c['page_sha256'][:12]} is not in the evidence"); continue
+            text = gzip.decompress(page.read_bytes()).decode("utf-8", "replace")
+            if sha(text.encode("utf-8")) != c["page_sha256"] and sha(gzip.decompress(page.read_bytes())) != c["page_sha256"]: bad(f"{label}: the statement page does not match its SHA-256")
+            scale = float(c["scale"] or 1)
+            if c["status"] == "STATEMENT_ROW":
+                parts = [float(c["value_usd"]) / scale]
+            else:
+                parts = [float(x) for x in re.findall(r"=(-?[\d.]+)", c["detail"])]
+                if not parts or abs(sum(parts) * scale - float(r["value"])) > 0.5 * scale: bad(f"{label}: the segment parts {parts} do not add up to {r['value']}")
+            for part in parts:
+                if f"{int(round(abs(part))):,}" not in text: bad(f"{label}: the statement page does not show {int(round(part)):,}")
+            _, accepted = raw_facts(r["cik"])
+            if accepted.get(r["accession"], "9999") > AS_OF.strftime(T): bad(f"{label}: accession accepted after the as-of moment")
+            checked["statement"] += 1
+
+# ---- 9. TTM agreement is a real sum of the window's reported quarters ---------------------------------------------------------------------------------
+for r in ttm:
+    if r["check"] != "TTM_CHECK_INDEPENDENT_AGREE" or not r["ttm_value"]: continue
+    label = f"{r['ticker']} TTM {r['metric']} {r['fiscal_year_end']} Q{r['fiscal_quarter']}"
+    year_end, slot = r["fiscal_year_end"], int(r["fiscal_quarter"])
+    ends = sorted({x[2] for x in by_key if x[0] == r["cik"] and x[1] == r["metric"]})
+    need = [(year_end, str(k)) for k in range(1, slot + 1)]
+    if slot < 4 and year_end in ends and ends.index(year_end) > 0:
+        need += [(ends[ends.index(year_end) - 1], str(k)) for k in range(slot + 1, 5)]
+    quarters = [by_key.get((r["cik"], r["metric"], fye, q)) for fye, q in need]
+    if len(quarters) != 4 or any(q is None or q["value"] == "" for q in quarters): continue      # already reported above as a broken independence claim
+    total = sum(float(q["value"]) for q in quarters)
+    tol = 0.5 * (sum(quantum(q["value"]) for q in quarters) + sum(quantum(i["value"]) for i in parse_trace(r["inputs"])))    # every number on both sides carries its own rounding
+    if abs(total - float(r["ttm_value"])) > tol: bad(f"{label}: labelled TTM_CHECK_INDEPENDENT_AGREE but its four reported quarters add up to {total:g}, not {r['ttm_value']}")
+
+# ---- 6b. completeness -------------------------------------------------------------------------------------------------------------------------------
+FLOW = ("revenue", "gross_profit", "operating_income", "net_income", "net_income_incl_nci", "operating_cash_flow", "capex", "eps_diluted", "diluted_shares")
+INSTANT = ("cash", "debt", "equity", "liabilities_and_equity", "total_assets", "total_liabilities")
+expected_ciks = set(facts_shas) | set(sub_shas)
+for name, got in (("freshness.csv", set(fresh)), ("quarterly.csv", {r["cik"] for r in quarterly})):
+    for c in sorted(expected_ciks - got)[:10]: bad(f"completeness: company {c} has raw documents in the ledger but no rows in {name}")
+    for c in sorted(got - expected_ciks)[:10]: bad(f"completeness: {name} has company {c}, for which the ledger holds no raw documents")
+if manifest.get("companies") != len(expected_ciks): bad(f"completeness: the manifest counts {manifest.get('companies')} companies, the ledger holds {len(expected_ciks)}")
+if manifest.get("quarterly_rows") != len(quarterly) or manifest.get("ttm_rows") != len(ttm): bad("completeness: the manifest's row counts differ from the files")
+seen_keys = set()
+for r in quarterly:
+    # a cover-page row is one filing's statement of shares outstanding at its cover date (two filings may state the same date): its key includes the accession
+    key = (r["cik"], r["metric"], r["fiscal_year_end"], r["fiscal_quarter"]) if r["fiscal_year_end"] else (r["cik"], r["metric"], r["period_end"], r["accession"])
+    if key in seen_keys: bad(f"completeness: the key {key} is published twice")
+    seen_keys.add(key)
+tkeys = [(r["cik"], r["metric"], r["fiscal_year_end"], r["fiscal_quarter"]) for r in ttm]
+if len(set(tkeys)) != len(tkeys): bad("completeness: a TTM key is published twice")
+slots, slot_ends, slot_dated = {}, {}, {}
+for r in quarterly:
+    if not r["fiscal_year_end"]: continue
+    slots.setdefault(r["cik"], {}).setdefault(r["metric"], set()).add((r["fiscal_year_end"], r["fiscal_quarter"]))
+    slot_dated.setdefault((r["cik"], r["fiscal_year_end"], r["fiscal_quarter"]), False)
+    if r["period_end"]:
+        slot_ends.setdefault(r["cik"], set()).add(day(r["period_end"]))
+        slot_dated[(r["cik"], r["fiscal_year_end"], r["fiscal_quarter"])] = True
+undated = {}                                     # fiscal slots the calendar could not date (published as Q_MISSING / NOT_REPORTED without a period end)
+for (cik, fye, fq), dated in slot_dated.items():
+    if not dated: undated.setdefault(cik, []).append(day(fye))
+HISTORIC_DAYS = 365                              # an undated slot may stand for an OLD filing's period (an honest, labelled gap); a recent filing must have a dated slot
+ttm_slots = {}
+for r in ttm: ttm_slots.setdefault((r["cik"], r["metric"]), set()).add((r["fiscal_year_end"], r["fiscal_quarter"]))
+for cik in sorted(expected_ciks):
+    m = slots.get(cik, {})
+    for group, names in (("flow", FLOW), ("balance-sheet", INSTANT)):
+        absent = [n for n in names if not m.get(n)]
+        if absent: bad(f"completeness: company {cik} has no rows for {absent}"); continue
+        if len({frozenset(m[n]) for n in names}) != 1: bad(f"completeness: company {cik}: the {group} metrics do not share one set of fiscal slots (a row is missing)")
+    if not m.get("revenue"): continue
+    first_year = min(fye for fye, _ in m["revenue"])
+    for n in FLOW:
+        want = {s for s in m[n] if s[0] != first_year and slot_dated.get((cik, s[0], s[1]))}
+        got = ttm_slots.get((cik, n), set())
+        if not got <= m[n]: bad(f"completeness: company {cik} {n}: TTM rows for slots that have no quarterly row")
+        for s in sorted(want - got)[:3]: bad(f"completeness: company {cik} {n}: no TTM row for {s}")
+    # every original XBRL periodic filing inside the published history has a slot
+    ends = slot_ends.get(cik, set())
+    if not ends: bad(f"completeness: company {cik} has no fiscal period ends at all"); continue
+    earliest = min(ends)
+    for h in dict.fromkeys(sub_shas.get(cik, [])):
+        j = json.loads(blob(h))
+        block = j["filings"]["recent"] if "filings" in j else j
+        for i, form in enumerate(block.get("form", [])):
+            def col(name, i=i): return (block.get(name) or [""] * (i + 1))[i] if i < len(block.get(name) or []) else ""
+            if form not in ("10-Q", "10-K") or str(col("isXBRL")) not in ("1", "True", "true"): continue
+            t, report = col("acceptanceDateTime"), col("reportDate")
+            if not t or not report or t[:19] + "Z" > AS_OF.strftime(T): continue
+            rd = day(report)
+            if rd < earliest - __import__("datetime").timedelta(days=3): continue
+            if any(abs((rd - e).days) <= 7 for e in ends): continue
+            old_enough = (AS_OF.date() - day(t[:10])).days > HISTORIC_DAYS
+            if old_enough and any(0 <= (fye - rd).days <= 380 for fye in undated.get(cik, [])): continue      # an old period, published as an undated, labelled gap
+            bad(f"completeness: company {cik}: the {form} {col('accessionNumber')} for the period ending {report} has no published fiscal slot (a period disappeared)")
+checked["companies"] = len(expected_ciks)
+
 # ---- 6. the machine-readable list of unreliable inputs: re-derived from the published rows by the written rules; nothing missing, nothing extra -------------------------------------------
 expected = set()
 for r in quarterly:
@@ -236,7 +387,8 @@ if len(listed) != len(listed_rows): bad("unreliable_inputs.csv: duplicate rows")
 for k in sorted(expected - listed)[:20]: bad(f"unreliable_inputs.csv: missing the unreliable input {k}")
 for k in sorted(listed - expected)[:20]: bad(f"unreliable_inputs.csv: lists {k}, which the published rows do not make unreliable")
 notes.append(f"unreliable inputs listed and re-derived: {len(listed)} ({sum(1 for k in listed if k[2] == 'revenue')} revenue)")
-notes.append(f"checked against the raw documents: {checked['reported']} reported quarters, {checked['derived']} derived quarters, {checked['debt']} debt sums, {checked['ttm']} TTM values")
+notes.append(f"checked against the raw documents: {checked['reported']} reported quarters, {checked['derived']} derived quarters, {checked['debt']} debt sums, {checked['ttm']} TTM values, "
+             f"{checked['instant']} instant/cover values, {checked['statement']} statement values; completeness checked for {checked['companies']} companies")
 notes.append(f"as of {manifest['as_of_utc']}; {manifest['companies']} companies; currentness {manifest['currentness_counts']}; issues {manifest['issue_counts'] or 'none'}")
 print(json.dumps({"notes": notes, "problems": problems}, indent=1))
 sys.exit(1 if problems else 0)

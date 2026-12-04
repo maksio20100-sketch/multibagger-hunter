@@ -2,7 +2,8 @@
 
 It only READS the files the pipeline publishes on the data branch. It never calls the SEC, needs no secrets, and writes nothing. Set the data source with
 the environment variable (or Streamlit secret) DATA_SOURCE: a local folder holding a checkout of the data branch, or
-https://raw.githubusercontent.com/<owner>/<repo>/<data branch>.
+https://raw.githubusercontent.com/<owner>/<repo>/<data branch>. DATA_LEDGER (m2, the default, or m3) says which ledger's verified publication is expected; a
+branch whose verified record belongs to another ledger is refused rather than shown as verified.
 """
 
 import os
@@ -20,14 +21,18 @@ st.warning("Engineering dataset for the Nov-2026 universe: NOT survivorship-bias
            "from a later observation by filing acceptance time; they are not verified point-in-time data. This is research data, not investment advice.")
 
 
-def source() -> str:
-    value = os.environ.get("DATA_SOURCE", "")
+def setting(name: str, default: str = "") -> str:
+    value = os.environ.get(name, "")
     if not value:
         try:
-            value = str(st.secrets.get("DATA_SOURCE", ""))
+            value = str(st.secrets.get(name, ""))
         except Exception:  # no secrets file: fine
             value = ""
-    return value
+    return value or default
+
+
+def source() -> str:
+    return setting("DATA_SOURCE")
 
 
 src = source()
@@ -36,7 +41,7 @@ if not src:
     st.stop()
 
 try:
-    data = loader.load(src)
+    data = loader.load(src, setting("DATA_LEDGER", "m2"))
 except (loader.DataUnavailable, ValueError, KeyError) as exc:
     st.error(f"The verified dataset could not be read: {exc}")
     st.stop()
@@ -51,7 +56,7 @@ if not publication:
     st.error("NOT A VERIFIED PUBLICATION: no PUBLICATION.json is published with this dataset, so it did not pass the pipeline's verification gate. "
              "Treat it as a draft engineering extract.")
 if publication:
-    st.caption(f"Verified publication v{publication.get('verified_version')} (checkpoint {publication.get('checkpoint_version')}), "
+    st.caption(f"Verified {data['ledger']} publication v{publication.get('verified_version')} (checkpoint {publication.get('checkpoint_version')}), "
                f"ledger fingerprint {str(publication.get('ledger_tree_sha256', ''))[:12]}")
 code = manifest.get("code", {})
 st.caption(f"Built from source commit {code.get('code_commit', '?')} (source modified: {code.get('source_dirty', '?')}). Basis: {manifest.get('basis', '?')}.")

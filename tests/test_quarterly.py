@@ -369,6 +369,22 @@ def test_ttm_conflict_when_four_reported_quarters_disagree_with_the_cumulative_f
     assert "QUARTER_CHECK_ISSUE_IN_WINDOW" in ttm(r, "net_income", 2025, 3).flags or ttm(r, "net_income", 2025, 3).code == "TTM_CONFLICT"
 
 
+def test_regression_ttm_agreement_is_claimed_only_for_the_value_and_quarters_actually_published():
+    """Codex finding (2026-12-04), seen 610 times in the real seed (e.g. AZZ FY2021 restated for discontinued operations): the four quarters agreed with the ORIGINAL annual
+    figure, the row published the RESTATED annual figure, and still said TTM_CHECK_INDEPENDENT_AGREE. The value stays the latest annual figure; the label no longer claims
+    an agreement the published numbers do not show."""
+    co = two_years(reported=True)                                                               # FY2025 quarters 11, 13, 16, 20 = 60 = FY
+    y = co.years[2]
+    co._filing("10-K", y["end"], y["end"] + timedelta(days=400), accn="10-K-restated")
+    co.fact(NI, y["start"], y["end"], 90 * M, "10-K-restated", "10-K")                         # the annual figure is restated to 90; the quarters are not
+    co.fact("OtherAssetsNoncurrent", None, y["end"], 7 * M, "10-K-restated", "10-K")
+    t = ttm(build(co), "net_income", 2025, 4)
+    assert t.value == 90 * M and t.code == "TTM_FY_REPORTED"
+    assert t.check == "TTM_CHECK_NOT_INDEPENDENT" and "CHECK_AT_OTHER_VINTAGE" in t.flags
+    plain = ttm(build(two_years(reported=True)), "net_income", 2025, 4)                         # nothing restated: the agreement is real and still claimed
+    assert plain.check == "TTM_CHECK_INDEPENDENT_AGREE" and "CHECK_AT_OTHER_VINTAGE" not in plain.flags
+
+
 def test_ttm_needs_the_same_concept_and_names_what_is_missing():
     co = company()
     p, y = co.years[1], co.years[2]

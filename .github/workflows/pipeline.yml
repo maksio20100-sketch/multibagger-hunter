@@ -6,7 +6,8 @@
 #   publish  Fenced, fast-forward-only writes to the data branch and heartbeats on the status branch. It runs ONLY when ALL of these hold:
 #              * started by hand (workflow_dispatch) with mode = publish, OR by the schedule (once the owner has enabled it),
 #              * on the main branch,
-#              * the repository variable PIPELINE_PUBLISH_ENABLED is exactly "true" (it does not exist until the owner creates it).
+#              * the repository variable PIPELINE_PUBLISH_ENABLED is exactly "true" (it does not exist until the owner creates it). GitHub's `==` ignores case,
+#                so the job's first step re-checks it case-sensitively: "TRUE" or "True" stop the job before anything is checked out or written.
 #            A scheduled run never does a dry run: with the kill switch off, scheduled runs simply skip.
 #
 # NO SCHEDULE IS ACTIVE. A schedule is PREPARED below (commented out). To start automatic runs the owner uncomments it and pushes; see docs/M2_OPERATIONS.md.
@@ -84,6 +85,13 @@ jobs:
     permissions:
       contents: write  # pushes to the data and status branches (fast-forward only); nothing else is granted
     steps:
+      - name: Kill switch (exact, case-sensitive)
+        # GitHub's `==` in the job condition ignores case ('TRUE' would pass it); this step holds the documented contract: exactly "true", or nothing is published.
+        env:
+          PIPELINE_PUBLISH_ENABLED: ${{ vars.PIPELINE_PUBLISH_ENABLED }}
+        run: |
+          if [ "$PIPELINE_PUBLISH_ENABLED" != "true" ]; then echo "PIPELINE_PUBLISH_ENABLED is not exactly 'true': nothing is published"; exit 1; fi
+
       - name: Check out the source (main, exact commit)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

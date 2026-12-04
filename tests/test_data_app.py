@@ -32,6 +32,28 @@ def test_the_loader_reads_the_published_files_from_a_checkout(tmp_path):
     assert list(data["annual"]["ticker"]) == ["AAA", "AAA", "BBB"] and data["publication"]["verified_version"] == 3 and data["manifest"]["rows"] == 3
 
 
+def test_regression_a_reader_expecting_m3_is_never_shown_the_inherited_m2_record_as_verified(tmp_path, monkeypatch):
+    """Codex finding (2026-12-04): the bootstrapped M3 branch carries the M2 verified record (no `folders`); the loader showed it as a verified publication to anyone."""
+    src = publish(tmp_path)                                                    # an M2-style record: no folders
+    assert loader.load(src)["publication"]["verified_version"] == 3            # an M2 reader is unaffected
+    with pytest.raises(loader.DataUnavailable, match="belongs to ledger m2, not to the expected ledger m3"):
+        loader.load(src, "m3")
+    record = tmp_path / "branch" / "data" / "PUBLICATION.json"
+    record.write_text(json.dumps({"verified_version": 4, "folders": {"ledger": "ledger_engineering_v2", "annual": "annual_engineering_v1", "quarterly": "quarterly_engineering_v1"}}))
+    assert loader.load(src, "m3")["publication"]["verified_version"] == 4
+    with pytest.raises(loader.DataUnavailable, match="belongs to ledger m3"):
+        loader.load(src)                                                       # and an M2 reader is not silently switched to M3
+    record.write_text(json.dumps({"verified_version": 5, "folders": {"ledger": "ledger_engineering_v2", "annual": "../../etc"}}))
+    with pytest.raises(loader.DataUnavailable, match="invalid dataset folder"):
+        loader.load(src, "m3")
+    AppTest = pytest.importorskip("streamlit.testing.v1").AppTest
+    record.write_text(json.dumps({"verified_version": 3}))
+    monkeypatch.setenv("DATA_SOURCE", src)
+    monkeypatch.setenv("DATA_LEDGER", "m3")
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception and any("belongs to ledger m2" in e.value for e in at.error)
+
+
 def test_a_missing_dataset_is_reported_not_guessed(tmp_path):
     with pytest.raises(loader.DataUnavailable):
         loader.load(str(tmp_path))

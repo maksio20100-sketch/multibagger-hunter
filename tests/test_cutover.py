@@ -347,6 +347,54 @@ def test_rollback_the_m2_pipeline_keeps_running_on_its_own_branches_after_m3_has
     assert "data/ledger_engineering_v1/LEDGER_SCOPE.json" in git(p.remote, "ls-tree", "-r", "--name-only", "data").splitlines()
 
 
+def test_regression_branch_overrides_cannot_point_a_ledger_mode_at_the_other_modes_branches():
+    m2, m3 = LM.M2, LM.M3
+    assert LM.branch_problems(m3, m3.data_branch, m3.status_branch) == [] and LM.branch_problems(m2, m2.data_branch, m2.status_branch) == []
+    assert LM.branch_problems(m3, "data-test", "status/test") == []                                        # private test branches stay possible
+    assert LM.branch_problems(m3, m2.data_branch) and LM.branch_problems(m3, "refs/heads/" + m2.data_branch)
+    assert LM.branch_problems(m3, status_branch=m2.status_branch) and LM.branch_problems(m2, m3.data_branch) and LM.branch_problems(m2, status_branch=m3.status_branch)
+    assert LM.branch_problems(m3, m3.status_branch) and LM.branch_problems(m3, status_branch=m3.data_branch)          # data and status branches never swap roles
+    assert LM.branch_problems(m3, "x", "x")
+
+
+def test_regression_an_m3_bootstrap_or_run_aimed_at_the_m2_branches_writes_nothing_even_when_forced(cutover, monkeypatch):
+    """Codex finding (2026-12-04): the cut-over bootstrap accepts a checkpoint of ANOTHER scope, so `--ledger m3 --data-branch <the M2 data branch>` appended an M3
+    checkpoint to the M2 branch, and `--status-branch <the M2 status branch>` wrote M3 heartbeats there. The M2 names are reserved for mode m2 now.
+    (In this fixture the M2 branches are `data` and `status/m2-pipeline`; mode m2 is pointed at them, as on GitHub.)"""
+    import dataclasses
+    p = cutover
+    monkeypatch.setitem(LM.MODES, "m2", dataclasses.replace(LM.M2, data_branch="data", status_branch="status/m2-pipeline"))
+    p.env.world.advance(days=1)
+    assert PC.cmd_run(m2_args(p, mode="publish")) == PC.EXIT_OK                                            # M2 has a fresh heartbeat of its own
+    heads = {b: p.head(b) for b in p.branches()}
+    calls = len(p.env.world.calls)
+    assert PC.cmd_bootstrap(m3_args(p, "bootstrap", data_branch="data")) == PC.EXIT_PREFLIGHT              # without the guard: an M3 checkpoint on the M2 branch
+    assert PC.cmd_bootstrap(m3_args(p, "bootstrap", data_branch="data", force_new_checkpoint=True)) == PC.EXIT_PREFLIGHT
+    assert PC.cmd_bootstrap(m2_args(p, "bootstrap", data_branch=M3_STATUS, force_new_checkpoint=True)) == PC.EXIT_PREFLIGHT
+    assert {b: p.head(b) for b in p.branches()} == heads
+    assert PC.cmd_bootstrap(m3_args(p, "bootstrap")) == PC.EXIT_OK                                         # the legitimate cut-over still works
+    heads = {b: p.head(b) for b in p.branches()}
+    p.env.world.advance(days=1)
+    for kw in (dict(data_branch="data"), dict(status_branch="status/m2-pipeline"), dict(data_branch="status/m2-pipeline"), dict(status_branch=M3_DATA)):
+        for mode in ("dry-run", "publish"):
+            assert PC.cmd_run(m3_args(p, mode=mode, **kw)) == PC.EXIT_PREFLIGHT, (kw, mode)
+    assert PC.cmd_watchdog(p.args("watchdog", ledger="m3", status_branch="status/m2-pipeline")) == PC.EXIT_UNHEALTHY   # a fresh M2 heartbeat is not an M3 one
+    assert {b: p.head(b) for b in p.branches()} == heads and len(p.env.world.calls) == calls             # nothing written, nothing polled
+
+
+def test_regression_the_watchdog_rejects_a_fresh_heartbeat_of_the_other_ledger(cutover):
+    """Codex finding: the watchdog judged only the age, so a fresh M2 heartbeat satisfied an m3 watchdog pointed at it. It now checks the recorded ledger."""
+    import status_branch as SB
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 4, tzinfo=timezone.utc)
+    beat = lambda ledger: {"last_success": dict({"utc": "2026-12-03T23:00:00Z"}, **({"ledger": ledger} if ledger else {}))}  # noqa: E731
+    assert SB.evaluate(beat("m3"), now, 30, expected_ledger="m3")[0] is True
+    assert SB.evaluate(beat("m2"), now, 30, expected_ledger="m3")[0] is False
+    assert SB.evaluate(beat(None), now, 30, expected_ledger="m3")[0] is False                              # a pre-cutover heartbeat can only be an M2 run
+    assert SB.evaluate(beat(None), now, 30, expected_ledger="m2")[0] is True
+    assert SB.evaluate(beat("m3"), now, 30, expected_ledger="m2")[0] is False
+
+
 def test_the_ledger_comes_from_the_environment_variable_when_no_flag_is_given(monkeypatch):
     monkeypatch.setenv("PIPELINE_LEDGER", "m3")
     assert PC.resolve_mode(argparse.Namespace()) is LM.M3 and PC.resolve_mode(argparse.Namespace(ledger="")) is LM.M3

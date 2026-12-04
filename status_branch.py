@@ -78,10 +78,15 @@ class StatusBranch(GitClone):
         return False
 
 
-def evaluate(heartbeat: Optional[Dict[str, Any]], now: datetime, max_age_hours: float) -> Tuple[bool, str]:
-    """The watchdog's verdict: has there been a successful run recently?"""
+def evaluate(heartbeat: Optional[Dict[str, Any]], now: datetime, max_age_hours: float, expected_ledger: Optional[str] = None) -> Tuple[bool, str]:
+    """The watchdog's verdict: has there been a successful run recently, OF THE EXPECTED LEDGER? A heartbeat records its ledger mode ("ledger"); heartbeats written
+    before the M3 cutover carry none and can only be M2 runs, so a missing field counts as m2."""
     if not heartbeat or "last_success" not in heartbeat:
         return False, "no successful run has ever been recorded"
+    if expected_ledger:
+        recorded = heartbeat["last_success"].get("ledger") or "m2"
+        if recorded != expected_ledger:
+            return False, f"the last successful run recorded here is a {recorded} run, but the watchdog expects ledger {expected_ledger}"
     last = datetime.strptime(heartbeat["last_success"]["utc"], TIME_FORMAT).replace(tzinfo=now.tzinfo)
     age = now - last
     if age > timedelta(hours=max_age_hours):

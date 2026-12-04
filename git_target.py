@@ -303,6 +303,55 @@ class GitTarget(GitClone, PT.LocalDirTarget):
             return record
         return self._fenced(fence, now, action, f"verified v{checkpoint_version} by {fence.run_id}{trailer}")
 
+    def restore_verified(self, fence: Fence, now: datetime, to_version: int, reason: str, snapshot_dir: Path) -> Dict[str, Any]:
+        """RECOVERY from a bad publication (docs/M3_CUTOVER.md section 4). Appends a NEW verified record that points at the checkpoint of an EARLIER verified version
+        `to_version`, and puts back the published `data/` exactly as it was when that version was published (`snapshot_dir` holds the branch's files at that commit,
+        taken from the owner's full-history clone). Nothing is rewritten or force-pushed: it is one fenced, fast-forward commit, refused if anybody wrote in between.
+        Every dataset fingerprint of the restored record is re-checked before the commit is made."""
+        snapshot_dir = Path(snapshot_dir)
+
+        def action() -> Dict[str, Any]:
+            with self._locked():
+                self._check(fence, now)
+                current = self.latest_verified()
+                old_path = self.root / "verified" / f"{to_version:06d}.json"
+                if current is None or not old_path.exists() or to_version >= current["version"]:
+                    raise TargetError(f"verified version {to_version} is not an earlier verified version of this branch (latest: {current and current['version']})")
+                old = json.loads(old_path.read_text(encoding="utf-8"))
+                checkpoint = json.loads((self.root / "checkpoints" / f"{old['checkpoint_version']:06d}.json").read_text(encoding="utf-8"))
+                for key in ("tree_sha256", "state_tree_sha256"):           # the restored checkpoint's trees must be in the branch head again
+                    tree = self.root / "trees" / checkpoint[key]
+                    if not tree.exists():
+                        source = snapshot_dir / SUBDIR / "trees" / checkpoint[key]
+                        if not source.exists():
+                            raise TargetCorrupt(f"the {key} tree of checkpoint {checkpoint['version']} is not in the snapshot")
+                        shutil.copytree(source, tree)
+                    summary = json.loads((tree / "TREE.json").read_text(encoding="utf-8"))
+                    if _sha(json.dumps(summary["files"], sort_keys=True).encode("utf-8")) != checkpoint[key] or any(
+                            not (tree / rel).exists() or _sha((tree / rel).read_bytes()) != meta["sha256"] for rel, meta in summary["files"].items()):
+                        raise TargetCorrupt(f"the {key} tree of checkpoint {checkpoint['version']} does not match its fingerprint")
+                then = json.loads((snapshot_dir / "data" / "PUBLICATION.json").read_text(encoding="utf-8"))
+                then_ledger = (then.get("folders") or {}).get("ledger") or ledger_modes.Layout().ledger
+                if then.get("verified_version") != to_version or then_ledger != self.layout.ledger:
+                    raise TargetError(f"verified version {to_version} is a publication of ledger folder {then_ledger}, not of this branch's {self.layout.ledger} "
+                                      "(for example the M2 record the M3 branch inherited): refusing to restore it")
+                data = self.workdir / "data"
+                shutil.rmtree(data, ignore_errors=True)
+                shutil.copytree(snapshot_dir / "data", data)
+                for name, want in (old.get("details", {}).get("dataset") or {}).items():
+                    path = data / self.layout.quarterly / name[len("quarterly/"):] if name.startswith("quarterly/") else data / self.layout.annual / name
+                    if not path.exists() or _sha(path.read_bytes()) != want:
+                        raise TargetCorrupt(f"the snapshot's {name} does not match verified version {to_version}'s fingerprint: nothing restored")
+                record = self._append_version("verified", {"checkpoint_version": old["checkpoint_version"], "lease_version": fence.version, "run_id": fence.run_id,
+                                                           "verified_utc": _fmt(now), "details": dict(old.get("details") or {}, restored_from_version=to_version,
+                                                                                                         replaced_version=current["version"], reason=reason[:300])})
+                publication = json.loads((data / "PUBLICATION.json").read_text(encoding="utf-8"))
+                publication.update(verified_version=record["version"], run_id=fence.run_id, restored_from_version=to_version)
+                (data / "PUBLICATION.json").write_text(json.dumps(publication, indent=1, sort_keys=True) + "\n")
+                self._prune_trees()
+                return record
+        return self._fenced(fence, now, action, f"verified v{(self._versions('verified') or [0])[-1] + 1} restores v{to_version} by {fence.run_id}: {reason[:120]}")
+
     def restore_checkpoint(self, checkpoint: Dict[str, Any], ledger_dir: Path, state_dir: Path) -> None:
         self.sync()
         super().restore_checkpoint(checkpoint, ledger_dir, state_dir)

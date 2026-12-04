@@ -155,3 +155,29 @@ def test_the_policy_loads_from_a_config_file_and_unknown_keys_are_ignored(tmp_pa
     p.write_text('{"policy_id": "FP-2", "max_filing_gap_days": 120, "required_metrics": ["revenue"], "note": "x"}')
     policy = QF.QuarterlyFreshnessPolicy.load(p)
     assert policy.max_filing_gap_days == 120 and policy.lag_grace_days == 14 and policy.required_metrics == ("revenue",)
+
+
+def test_regression_a_recent_quarter_the_calendar_cannot_place_is_blocking_not_silently_skipped():
+    """Codex finding (2026-12-04): a second 10-Q one day after the first competes for the Q2 slot, the calendar drops the slot, and freshness skipped both filings
+    (no revenue status for their dates) and still said CURRENT, while the quarter vanished from the dataset. Now it fails closed."""
+    co = healthy(open_slots=2)
+    co._filing("10-Q", date(2026, 7, 1), date(2026, 8, 5), accn="10-Q-dup")
+    co.fact("OperatingIncomeLoss", date(2026, 4, 2), date(2026, 7, 1), 5.0, "10-Q-dup", "10-Q")
+    f = assess(co, utc(2026, 8, 4) + timedelta(days=30))
+    assert f.status != QF.CURRENT and "QUARTER_PERIOD_UNRESOLVED" in codes(f)
+    assert "QUARTER_PERIOD_UNRESOLVED" in QF.BLOCKING and any("two report dates compete" in d for _, d in f.issues)
+
+
+def test_an_old_quarter_the_calendar_cannot_place_is_information_only():
+    co = healthy(open_slots=2)
+    co._filing("10-Q", date(2026, 7, 1), date(2026, 8, 5), accn="10-Q-dup")
+    co.fact("OperatingIncomeLoss", date(2026, 4, 2), date(2026, 7, 1), 5.0, "10-Q-dup", "10-Q")
+    f = assess(co, utc(2026, 8, 4) + timedelta(days=400))
+    assert "QUARTER_PERIOD_UNRESOLVED" not in codes(f) and any(c == "OLDER_REVENUE_GAP" and "not on the fiscal calendar" in d for c, d in f.info)
+
+
+def test_a_report_date_a_few_days_off_the_calendar_end_still_finds_its_period():
+    co = healthy(open_slots=2)
+    f = next(x for x in co.filings if x["accession_number"] == "10-Q-2026-06-30")
+    f["report_date"] = "2026-07-02"                                    # a 52/53-week style date two days after the period end the facts carry
+    assert assess(co, utc(2026, 8, 4) + timedelta(days=30)).status == QF.CURRENT

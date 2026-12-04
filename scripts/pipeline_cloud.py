@@ -9,6 +9,8 @@
                                   source commit is exactly --expect-commit and the source tree is unmodified.
     bootstrap-local  the same, with NO network and NO credentials: the checkpoint and evidence are committed onto the LOCAL data branch, which the owner
                 then publishes once (GitHub Desktop is enough). The branch arrives on GitHub in one atomic push that includes the evidence.
+    restore-local  RECOVERY, NO network and NO credentials: on the local data branch, a new verified record that puts an EARLIER verified version back (its
+                checkpoint and its published data, byte for byte). The owner pushes it as a fast-forward. Stop publication first (docs/M3_CUTOVER.md section 4).
     watchdog    read the heartbeat from the status branch; exit 1 if there has been no successful run within --max-age-hours.
 
 LEDGER MODES (--ledger m2|m3, default: the PIPELINE_LEDGER environment variable, else m2; see ledger_modes.py and docs/M3_CUTOVER.md)
@@ -125,6 +127,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("no --remote and no GITHUB_REPOSITORY")
         return EXIT_STOPPED
     print(f"ledger mode {lm.name}: data branch {data_branch}, status branch {status_branch}, scope {lm.scope.scope_id}")
+    crossed = LM.branch_problems(lm, data_branch, status_branch)
+    if crossed:                                    # before anything is cloned, polled or written
+        print("PREFLIGHT FAILED:", *crossed, sep="\n  ")
+        write_step_summary("### Pipeline preflight failed\n" + "\n".join(f"- {p}" for p in crossed) + "\n")
+        return EXIT_PREFLIGHT
     work = Path(tempfile.mkdtemp(prefix="pipeline_run_"))
     status: Optional[SB.StatusBranch] = None
     code = "unknown"
@@ -195,6 +202,10 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
     lm = resolve_mode(args)
     remote = args.remote or default_remote()
     data_branch = args.data_branch or lm.data_branch
+    crossed = LM.branch_problems(lm, data_branch)
+    if crossed:                                    # --force-new-checkpoint does not lift this
+        print("REFUSED:", *crossed, sep="\n  ")
+        return EXIT_PREFLIGHT
     work = Path(tempfile.mkdtemp(prefix="pipeline_bootstrap_"))
     try:
         target = GT.GitTarget(work / "data-branch", remote, data_branch, layout=lm.layout, log=print)
@@ -255,6 +266,10 @@ def cmd_bootstrap_local(args: argparse.Namespace) -> int:
     reaches GitHub in one atomic push that already contains the evidence and the checkpoint, and it never contains a verified pointer."""
     lm = resolve_mode(args)
     repo, branch = Path(args.repo_dir).resolve(), args.data_branch or lm.data_branch
+    crossed = LM.branch_problems(lm, branch)
+    if crossed:
+        print("REFUSED:", *crossed, sep="\n  ")
+        return EXIT_PREFLIGHT
     if git_in(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode:
         print(f"the local branch {branch} does not exist")
         return EXIT_PREFLIGHT
@@ -288,13 +303,85 @@ def cmd_bootstrap_local(args: argparse.Namespace) -> int:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def cmd_restore_local(args: argparse.Namespace) -> int:
+    """RECOVERY (docs/M3_CUTOVER.md section 4), with NO network and NO credentials, like bootstrap-local: on the LOCAL data branch, append a verified record that
+    puts an EARLIER verified version back (its checkpoint and its published data, byte for byte as published then). The owner then pushes the branch (a plain
+    fast-forward; rejected if the remote moved). First stop publication (PIPELINE_PUBLISH_ENABLED not "true"), or the next run republishes from the latest ledger."""
+    lm = resolve_mode(args)
+    repo, branch = Path(args.repo_dir).resolve(), args.data_branch or lm.data_branch
+    crossed = LM.branch_problems(lm, branch)
+    if crossed:
+        print("REFUSED:", *crossed, sep="\n  ")
+        return EXIT_PREFLIGHT
+    if not (args.reason or "").strip():
+        print("a --reason is required (it is recorded in the verified record)")
+        return EXIT_PREFLIGHT
+    if git_in(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode:
+        print(f"the local branch {branch} does not exist")
+        return EXIT_PREFLIGHT
+    if git_in(repo, "symbolic-ref", "--short", "-q", "HEAD", check=False).stdout.strip() == branch:
+        print(f"{branch} is checked out: switch to another branch (for example main) first, so it can be updated safely")
+        return EXIT_PREFLIGHT
+    record_path = f"pipeline/verified/{args.to_version:06d}.json"
+    added = git_in(repo, "log", "--diff-filter=A", "--format=%H", branch, "--", record_path).stdout.split()
+    if len(added) != 1:
+        print(f"verified version {args.to_version} is not on {branch}")
+        return EXIT_PREFLIGHT
+    published_at = added[0]
+    work = Path(tempfile.mkdtemp(prefix="pipeline_restore_local_"))
+    try:
+        snapshot = work / "snapshot"
+        snapshot.mkdir()
+        archive = subprocess.run(["git", "archive", published_at, "data", "pipeline/trees"], cwd=repo, capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", str(snapshot)], input=archive, check=True)
+        bare = work / "restore.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+        git_in(repo, "push", "-q", str(bare), f"refs/heads/{branch}:refs/heads/{branch}")
+        target = GT.GitTarget(work / "data-branch", str(bare), branch, layout=lm.layout, log=print)
+        now = now_utc()
+        run_id = f"restore-{now:%Y%m%dT%H%M%SZ}"
+        try:
+            fence = target.acquire(run_id, now, timedelta(hours=1))
+        except (PT.LeaseHeld, PT.TargetError) as exc:
+            print(f"the branch's lease is held (a run may be in progress): {exc}. Stop publication, wait for the lease to expire, then retry. Nothing changed.")
+            return EXIT_PREFLIGHT
+        try:
+            record = target.restore_verified(fence, now_utc(), args.to_version, args.reason, snapshot)
+        except PT.TargetError as exc:
+            print(f"RESTORE REFUSED: {exc}")
+            return EXIT_PREFLIGHT
+        finally:
+            target.release(fence, now_utc())
+        problems = target.verify_published()
+        if problems:
+            print("THE RESTORED BRANCH DOES NOT VERIFY (the local branch was NOT changed):", *problems[:5], sep="\n  ")
+            return EXIT_PREFLIGHT
+        before = git_in(repo, "rev-parse", branch).stdout.strip()
+        fetched = git_in(repo, "fetch", "-q", str(bare), f"refs/heads/{branch}:refs/heads/{branch}", check=False)  # no '+': only a fast-forward
+        if fetched.returncode:
+            print("the branch could not be advanced as a fast-forward; nothing was changed:", fetched.stderr.strip()[:200])
+            return EXIT_PREFLIGHT
+        after = git_in(repo, "rev-parse", branch).stdout.strip()
+        print(f"restored: verified v{record['version']} = v{args.to_version} (checkpoint {record['checkpoint_version']}); local branch {branch} {before[:7]} -> {after[:7]}; "
+              "nothing was pushed. Push it (a fast-forward), then run the independent remote check.")
+        return EXIT_OK
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def cmd_watchdog(args: argparse.Namespace) -> int:
     remote = args.remote or default_remote()
     lm = resolve_mode(args)
+    status_branch = args.status_branch or lm.status_branch
+    crossed = LM.branch_problems(lm, status_branch=status_branch)
+    if crossed:
+        print("STALE: " + "; ".join(crossed))
+        write_step_summary("### Watchdog\n- **REFUSED**: " + "; ".join(crossed) + "\n")
+        return EXIT_UNHEALTHY
     work = Path(tempfile.mkdtemp(prefix="pipeline_watchdog_"))
     try:
-        status = SB.StatusBranch(work / "s", remote, args.status_branch or lm.status_branch, create_branch=False, read_only=True)
-        ok, message = SB.evaluate(status.read(), now_utc(), args.max_age_hours)
+        status = SB.StatusBranch(work / "s", remote, status_branch, create_branch=False, read_only=True)
+        ok, message = SB.evaluate(status.read(), now_utc(), args.max_age_hours, expected_ledger=lm.name)
     except GT.TargetError as exc:
         ok, message = False, f"the status branch could not be read: {exc}"
     finally:
@@ -307,7 +394,7 @@ def cmd_watchdog(args: argparse.Namespace) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "bootstrap", "bootstrap-local", "watchdog"):
+    for name in ("run", "bootstrap", "bootstrap-local", "restore-local", "watchdog"):
         p = sub.add_parser(name)
         p.add_argument("--remote", default="", help="default: https://github.com/$GITHUB_REPOSITORY.git")
         p.add_argument("--ledger", default="", choices=["", *sorted(LM.MODES)], help="m2 (default) or m3; default from the PIPELINE_LEDGER environment variable")
@@ -326,6 +413,10 @@ def main() -> None:
         if name == "bootstrap-local":
             p.add_argument("--repo-dir", type=Path, default=ROOT)
             p.add_argument("--evidence-dir", type=Path, required=True)
+        if name == "restore-local":
+            p.add_argument("--repo-dir", type=Path, default=ROOT)
+            p.add_argument("--to-version", type=int, required=True, help="the earlier verified version to put back")
+            p.add_argument("--reason", required=True, help="why (recorded in the new verified record)")
         if name == "watchdog":
             p.add_argument("--max-age-hours", type=float, default=36.0)
     args = parser.parse_args()
@@ -334,7 +425,7 @@ def main() -> None:
     except ValueError as exc:                      # for example a PIPELINE_LEDGER variable with a typo: say so plainly, change nothing
         print(f"STOPPED: {exc}")
         sys.exit(EXIT_STOPPED)
-    sys.exit({"run": cmd_run, "bootstrap": cmd_bootstrap, "bootstrap-local": cmd_bootstrap_local, "watchdog": cmd_watchdog}[args.command](args))
+    sys.exit({"run": cmd_run, "bootstrap": cmd_bootstrap, "bootstrap-local": cmd_bootstrap_local, "restore-local": cmd_restore_local, "watchdog": cmd_watchdog}[args.command](args))
 
 
 if __name__ == "__main__":

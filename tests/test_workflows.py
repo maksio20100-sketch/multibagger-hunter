@@ -77,9 +77,23 @@ def gate(expression, **values):
     body = body[3:-2].strip() if body.startswith("${{") else body
     assert re.fullmatch(r"[\w./\s'()&|=-]+", body), body
     python = body.replace("&&", " and ").replace("||", " or ")
+    python = re.sub(r"'([^']*)'", lambda m: repr(m.group(1).lower()), python)          # GitHub compares strings IGNORING CASE: model it (lower-case both sides)
     for name in ("github.event_name", "inputs.mode", "github.ref", "vars.PIPELINE_PUBLISH_ENABLED"):
-        python = python.replace(name, repr(values.get(name, "")))
+        python = python.replace(name, repr(values.get(name, "").lower()))
     return bool(eval(python, {"__builtins__": {}}, {}))  # noqa: S307 - the expression is this repository's own text, validated above
+
+
+def kill_switch_step_passes(switch):
+    """Run the publish job's first step (the exact, case-sensitive kill switch) with the variable set to `switch`: does the job go on?"""
+    step = steps(load("pipeline.yml"), "publish")[0]
+    assert step["name"].startswith("Kill switch") and step["env"] == {"PIPELINE_PUBLISH_ENABLED": "${{ vars.PIPELINE_PUBLISH_ENABLED }}"}
+    import subprocess
+    return subprocess.run(["bash", "-c", step["run"]], env={"PIPELINE_PUBLISH_ENABLED": switch, "PATH": "/usr/bin:/bin"}, capture_output=True).returncode == 0
+
+
+def publishes(**values):
+    """Does a publish actually happen: the job condition (as GitHub evaluates it) AND the exact kill-switch step?"""
+    return gate(load("pipeline.yml")["jobs"]["publish"]["if"], **values) and kill_switch_step_passes(values.get("vars.PIPELINE_PUBLISH_ENABLED", ""))
 
 
 def test_the_dry_run_job_cannot_write_and_publish_needs_independent_conditions():
@@ -99,16 +113,24 @@ def test_the_publish_condition_over_every_combination_of_trigger_branch_and_kill
             for switch in ("true", "false", "TRUE", "yes", ""):
                 ctx = {"github.event_name": event, "inputs.mode": mode, "github.ref": ref, "vars.PIPELINE_PUBLISH_ENABLED": switch}
                 expected = ((event == "workflow_dispatch" and mode == "publish") or event == "schedule") and ref == "refs/heads/main" and switch == "true"
-                assert gate(publish, **ctx) is expected, ctx
+                assert publishes(**ctx) is expected, ctx
                 assert gate(dry, **ctx) is (event == "workflow_dispatch" and mode == "dry-run"), ctx             # a scheduled run is never a dry run
 
 
 def test_the_kill_switch_stops_every_publication_whatever_started_it():
     publish = load("pipeline.yml")["jobs"]["publish"]["if"]
     for event, mode in (("workflow_dispatch", "publish"), ("schedule", "")):
-        assert gate(publish, **{"github.event_name": event, "inputs.mode": mode, "github.ref": "refs/heads/main", "vars.PIPELINE_PUBLISH_ENABLED": "true"}) is True
-        for off in ("", "false", "False", "0", "no", "disabled", "true "):
-            assert gate(publish, **{"github.event_name": event, "inputs.mode": mode, "github.ref": "refs/heads/main", "vars.PIPELINE_PUBLISH_ENABLED": off}) is False, off
+        assert publishes(**{"github.event_name": event, "inputs.mode": mode, "github.ref": "refs/heads/main", "vars.PIPELINE_PUBLISH_ENABLED": "true"}) is True
+        for off in ("", "false", "False", "0", "no", "disabled", "true ", "TRUE", "True"):
+            assert publishes(**{"github.event_name": event, "inputs.mode": mode, "github.ref": "refs/heads/main", "vars.PIPELINE_PUBLISH_ENABLED": off}) is False, off
+
+
+def test_regression_github_ignores_case_so_the_job_condition_alone_lets_TRUE_through_and_the_exact_step_stops_it():
+    publish = load("pipeline.yml")["jobs"]["publish"]["if"]
+    ctx = {"github.event_name": "workflow_dispatch", "inputs.mode": "publish", "github.ref": "refs/heads/main", "vars.PIPELINE_PUBLISH_ENABLED": "TRUE"}
+    assert gate(publish, **ctx) is True                       # the Codex finding: GitHub's == is case-insensitive
+    assert kill_switch_step_passes("TRUE") is False and kill_switch_step_passes("true") is True
+    assert publishes(**ctx) is False
 
 
 def switched_on(name):
