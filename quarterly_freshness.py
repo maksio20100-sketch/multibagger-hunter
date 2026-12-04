@@ -159,6 +159,10 @@ def assess_company(view: AE.CompanyView, ticker: str, calendar: FC.Calendar, pol
                            f"{f['form']} {f['accession_number']} (period {f.get('report_date', '')}) was accepted {age} days ago; the SEC facts hold none of its facts"))
             continue
         period = AE.parse_day(f.get("report_date", ""))
+        if "revenue" in policy.required_metrics and period is None:      # FAIL CLOSED: no usable report date, so no period can be published for it
+            bucket.append(("QUARTER_PERIOD_UNRESOLVED" if recent else "OLDER_REVENUE_GAP",
+                           f"{f['form']} {f['accession_number']}: the filing list gives no usable report date ({f.get('report_date', '')!r}), so its quarter cannot be placed"))
+            continue
         if "revenue" in policy.required_metrics and period is not None:
             state = revenue_status.get(period)
             if state is None:                      # the report date may differ from the calendar's period end by a few days (52/53-week years)

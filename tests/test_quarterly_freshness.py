@@ -181,3 +181,14 @@ def test_a_report_date_a_few_days_off_the_calendar_end_still_finds_its_period():
     f = next(x for x in co.filings if x["accession_number"] == "10-Q-2026-06-30")
     f["report_date"] = "2026-07-02"                                    # a 52/53-week style date two days after the period end the facts carry
     assert assess(co, utc(2026, 8, 4) + timedelta(days=30)).status == QF.CURRENT
+
+
+def test_regression_a_recent_filing_without_a_usable_report_date_is_blocking_not_skipped():
+    """Codex cycle 1 (2026-12-04): a blank or malformed report date skipped the unresolved-period rule and the company stayed CURRENT."""
+    for bad_date in ("", "2026-13-45"):
+        co = healthy(open_slots=2)
+        co._filing("10-Q", date(2026, 9, 30), date(2026, 11, 4), accn="10-Q-nodate")
+        next(f for f in co.filings if f["accession_number"] == "10-Q-nodate")["report_date"] = bad_date
+        co.fact("OperatingIncomeLoss", date(2026, 7, 1), date(2026, 9, 30), 5.0, "10-Q-nodate", "10-Q")
+        f = assess(co, utc(2026, 11, 4) + timedelta(days=20))
+        assert f.status != QF.CURRENT and "QUARTER_PERIOD_UNRESOLVED" in codes(f), bad_date

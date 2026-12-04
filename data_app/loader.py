@@ -78,6 +78,9 @@ def load(source: str, expected_ledger: str = "m2") -> Dict[str, Any]:
     except DataUnavailable:
         publication = None
     subdir = DEFAULT_ANNUAL_DIR
+    if publication is None and expected != "m2":
+        # without a publication record the ledger cannot be established: an M3 reader must never be shown an unattributed (possibly M2) dataset
+        raise DataUnavailable(f"no verified publication record could be read, so this cannot be shown as ledger {expected}'s data")
     if publication is not None:
         found = publication_ledger(publication)
         if found != expected:

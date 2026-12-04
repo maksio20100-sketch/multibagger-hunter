@@ -26,7 +26,7 @@ named by SHA-256 in the ledger's sources.csv), then recomputes it with its own a
      the quarters and of the TTM's own traced inputs).
 Exit code 1 if anything fails.
 """
-import csv, gzip, hashlib, json, re, sys
+import csv, gzip, hashlib, html, json, re, sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -94,23 +94,32 @@ def known_at(s):
     return max(t, s.get("retrieved_utc") or "")
 
 
+# A capture (snapshot id x company) counts as a WHOLE, from the moment its LAST document was in hand (as the builder replays it): never one document early.
+capture_known = {}
 for s in sources:
-    if known_at(s) > AS_OF.strftime(T): continue
+    k = (s["snapshot_id"], s["cik"])
+    capture_known[k] = max(capture_known.get(k, ""), known_at(s))
+admitted = sorted(((capture_known[(s["snapshot_id"], s["cik"])], s["snapshot_id"], n, s) for n, s in enumerate(sources) if capture_known[(s["snapshot_id"], s["cik"])] <= AS_OF.strftime(T)),
+                  key=lambda x: x[:3])
+for _, _, _, s in admitted:                       # in the order they became known: a later capture's version of a fact supersedes an earlier one
     if s["kind"] == "companyfacts": facts_shas.setdefault(s["cik"], []).append(s["sha256"])
     elif s["kind"] in ("submissions", "submissions_page"): sub_shas.setdefault(s["cik"], []).append(s["sha256"])
+if manifest.get("basis", "acceptance") != "acceptance": bad(f"manifest: basis {manifest.get('basis')!r}: this checker verifies the acceptance basis only")
 _cache = {}
 
 
 def raw_facts(cik):
     if _cache.get("cik") != cik:
-        index = {}
-        for h in dict.fromkeys(facts_shas[cik]):
+        latest = {}                            # one value per (concept, unit, accession, start, end): the version of the LATEST admitted capture
+        for h in dict.fromkeys(facts_shas.get(cik, [])):
             for tax, concepts in json.loads(blob(h))["facts"].items():
                 for concept, node in concepts.items():
                     for unit, entries in node["units"].items():
-                        for e in entries: index.setdefault((concept, unit, e["accn"]), []).append(e)
+                        for e in entries: latest[(concept, unit, e["accn"], e.get("start") or "", e["end"])] = e
+        index = {}
+        for (concept, unit, accn, _, _), e in latest.items(): index.setdefault((concept, unit, accn), []).append(e)
         accepted = {}
-        for h in dict.fromkeys(sub_shas[cik]):
+        for h in dict.fromkeys(sub_shas.get(cik, [])):
             j = json.loads(blob(h))
             block = j["filings"]["recent"] if "filings" in j else j
             for i, a in enumerate(block.get("accessionNumber", [])):
@@ -155,6 +164,39 @@ quarterly, ttm = rows(OUT / "quarterly.csv"), rows(OUT / "ttm.csv")
 fresh = {r["cik"]: r for r in rows(OUT / "freshness.csv")}
 EMPTY_OK = {"NOT_REPORTED", "Q_MISSING", "Q4_NOT_DERIVABLE", "Q4_NOT_REPORTED", "CONCEPT_INCOMPATIBLE", "Q_CONFLICT", "DEBT_NOT_REPORTED", "DEBT_PARTIAL", "OUT_OF_LEDGER_SCOPE"}
 checked = {"reported": 0, "derived": 0, "ttm": 0, "debt": 0}
+# EVERY published number must belong to a combination this checker verifies; an unknown code, a blank source or a derived value without its trace is a problem,
+# not a row that silently goes unchecked.
+VALUE_CODES = {("REPORTED", "Q_REPORTED"), ("REPORTED", "REPORTED"), ("REPORTED", "REPORTED_AT_COVER_DATE"), ("DERIVED", "Q_FROM_YTD"), ("DERIVED", "Q4_DERIVED"),
+               ("STATEMENT", "Q_DERIVED_FROM_STATEMENT"), ("STATEMENT", "Q_RESOLVED_BY_STATEMENT")} | {(src, f"DEBT_R{k}") for src in ("REPORTED", "DERIVED") for k in (1, 2, 3, 4)}
+TTM_VALUE_CODES = {"TTM_FY_REPORTED", "TTM_FY_PLUS_YTD_DELTA"}
+TTM_EMPTY_OK = {"NOT_ADDITIVE", "TTM_NOT_AVAILABLE", "TTM_CALENDAR_BREAK", "TTM_CONFLICT", "CONCEPT_INCOMPATIBLE", "OUT_OF_LEDGER_SCOPE"}
+
+
+def finite(text):
+    try:
+        x = float(text)
+    except ValueError:
+        return False
+    return x == x and x not in (float("inf"), float("-inf"))
+
+
+for r in quarterly:
+    label = f"{r['ticker']} {r['metric']} {r['period_end'] or r['fiscal_year_end'] + ' Q' + r['fiscal_quarter']}"
+    if r["value"] == "":
+        if r["code"] not in EMPTY_OK: bad(f"{label}: code {r['code']!r} with no value is not an allowed empty code")
+        continue
+    if not finite(r["value"]): bad(f"{label}: value {r['value']!r} is not a finite number"); continue
+    if (r["source"], r["code"]) not in VALUE_CODES: bad(f"{label}: source {r['source']!r} with code {r['code']!r} is not a combination the checker can verify"); continue
+    if r["source"] == "DERIVED" and not r["inputs"]: bad(f"{label}: a derived value without its traced inputs")
+for r in ttm:
+    label = f"{r['ticker']} TTM {r['metric']} {r['fiscal_year_end']} Q{r['fiscal_quarter']}"
+    if r["ttm_value"] == "":
+        if r["code"] not in TTM_EMPTY_OK: bad(f"{label}: code {r['code']!r} with no value is not an allowed empty code")
+        if r["check"] == "TTM_CHECK_INDEPENDENT_AGREE": bad(f"{label}: an agreement claimed for a TTM that has no value")
+        continue
+    if not finite(r["ttm_value"]): bad(f"{label}: value {r['ttm_value']!r} is not a finite number"); continue
+    if r["code"] not in TTM_VALUE_CODES: bad(f"{label}: code {r['code']!r} is not a TTM the checker can verify")
+    if not r["inputs"]: bad(f"{label}: a TTM value without its traced inputs")
 by_key = {}
 for r in quarterly: by_key[(r["cik"], r["metric"], r["fiscal_year_end"], r["fiscal_quarter"])] = r
 
@@ -258,6 +300,74 @@ for r in quarterly:
     elif accepted.get(r["accession"], "9999") > AS_OF.strftime(T): bad(f"{label}: accession accepted after the as-of moment")
     checked["instant"] += 1
 
+# reading an SEC rendered statement page (R*.htm): the row by its label, the column by its period (header dates) and length ("3 Months Ended" / "12 Months Ended")
+MON = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
+def page_rows(text):
+    out = []
+    for r in re.findall(r"<tr[^>]*>(.*?)</tr>", text, re.S | re.I):
+        cells = []
+        for attrs, body in re.findall(r"<t[hd]([^>]*)>(.*?)</t[hd]>", r, re.S | re.I):
+            span = re.search(r'colspan="?(\d+)', attrs)
+            cells.append((html.unescape(re.sub(r"<[^>]+>", " ", body)).replace("\xa0", " ").strip(), int(span.group(1)) if span else 1))
+        if cells: out.append(cells)
+    return out
+
+
+def header_date(t):
+    m = re.match(r"([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),\s+(\d{4})", t)
+    return date(int(m.group(3)), MON[m.group(1).lower()], int(m.group(2))) if m and m.group(1).lower() in MON else None
+
+
+def number(t):
+    t = t.replace("$", "").replace(",", "").replace(" ", "")
+    neg = t.startswith("(") and t.endswith(")")
+    try: return -float(t.strip("()")) if neg else float(t.strip("()"))
+    except ValueError: return None
+
+
+def statement_layout(text, period_end, months):
+    """(rows, the data-column indexes of the `months`-month period ending within 3 days of period_end, the page's scale from its title)"""
+    rows = page_rows(text)
+    if not rows: return [], [], 1.0
+    title = rows[0][0][0]
+    scale = 1e6 if "in Millions" in title else 1000.0 if "in Thousands" in title else 1.0
+    groups = [g for g, span in rows[0][1:] for _ in range(span)]
+    second = rows[1] if len(rows) > 1 else []
+    if second and all(header_date(c) for c, _ in second if c):
+        dates = [header_date(c) for c, _ in second]
+    else:
+        dates, groups = [header_date(c) for c, _ in rows[0][1:]], [""] * len(rows[0][1:])
+    cols = [i for i, d in enumerate(dates) if d and abs((d - period_end).days) <= 3 and (not groups[i] or groups[i].startswith(f"{months} Months"))]
+    return rows, cols, scale
+
+
+def row_value(row, cols):
+    vals = [c for c, _ in row[1:]]
+    got = [number(vals[i]) for i in cols if i < len(vals)]
+    return got[0] if got else None
+
+
+def column_values(text, label, period_end, months):
+    """the number in the FIRST row labelled `label`, in the target column; and the page's scale"""
+    rows, cols, scale = statement_layout(text, period_end, months)
+    hit = next((r for r in rows if r[0][0].strip() == label.strip()), None)
+    return ([row_value(hit, cols)] if hit else []), scale
+
+
+def member_value(text, member, period_end, months):
+    """a segment member is a heading row without numbers; its revenue is the first row below it with a number in the target column"""
+    rows, cols, scale = statement_layout(text, period_end, months)
+    for i, r in enumerate(rows):
+        if r[0][0].strip() == member and row_value(r, cols) is None:
+            for below in rows[i + 1:i + 4]:
+                got = row_value(below, cols)
+                if got is not None: return got, scale
+            return None, scale
+    return None, scale
+
+
 # ---- 8. statement rows -------------------------------------------------------------------------------------------------------------------------------
 statement_rows = [r for r in quarterly if r["source"] == "STATEMENT"]
 checked["statement"] = 0
@@ -279,14 +389,21 @@ if statement_rows:
             if not page.exists(): bad(f"{label}: the statement page {c['page_sha256'][:12]} is not in the evidence"); continue
             text = gzip.decompress(page.read_bytes()).decode("utf-8", "replace")
             if sha(text.encode("utf-8")) != c["page_sha256"] and sha(gzip.decompress(page.read_bytes())) != c["page_sha256"]: bad(f"{label}: the statement page does not match its SHA-256")
-            scale = float(c["scale"] or 1)
+            months = 3 if c["form"].startswith("10-Q") else 12
+            pe = day(c["period_end"])
             if c["status"] == "STATEMENT_ROW":
-                parts = [float(c["value_usd"]) / scale]
-            else:
-                parts = [float(x) for x in re.findall(r"=(-?[\d.]+)", c["detail"])]
-                if not parts or abs(sum(parts) * scale - float(r["value"])) > 0.5 * scale: bad(f"{label}: the segment parts {parts} do not add up to {r['value']}")
-            for part in parts:
-                if f"{int(round(abs(part))):,}" not in text: bad(f"{label}: the statement page does not show {int(round(part)):,}")
+                found, scale = column_values(text, c["label"], pe, months)
+                if not found or found[0] is None or abs(found[0] * scale - float(r["value"])) > 0.5 * scale:
+                    bad(f"{label}: the statement row {c['label']!r} does not show {r['value']} in the {months}-month column ending {pe} (it shows {found[:1]} x {scale:g})")
+            else:                                 # a segment sum: each added member's own Revenue row (the first number below its member heading) in the right column
+                parts = re.findall(r"([^=,;:]+)=(-?[\d.]+)", c["detail"].split(":", 1)[-1])
+                total, scale = 0.0, None
+                for name, _ in parts:
+                    got, scale = member_value(text, name.strip(), pe, months)
+                    if got is None: bad(f"{label}: the statement shows no {months}-month revenue for the segment {name.strip()!r}"); break
+                    total += got
+                else:
+                    if not parts or abs(total * scale - float(r["value"])) > 0.5 * scale * len(parts): bad(f"{label}: the segment revenues on the statement add up to {total * (scale or 1):g}, not {r['value']}")
             _, accepted = raw_facts(r["cik"])
             if accepted.get(r["accession"], "9999") > AS_OF.strftime(T): bad(f"{label}: accession accepted after the as-of moment")
             checked["statement"] += 1
@@ -301,7 +418,8 @@ for r in ttm:
     if slot < 4 and year_end in ends and ends.index(year_end) > 0:
         need += [(ends[ends.index(year_end) - 1], str(k)) for k in range(slot + 1, 5)]
     quarters = [by_key.get((r["cik"], r["metric"], fye, q)) for fye, q in need]
-    if len(quarters) != 4 or any(q is None or q["value"] == "" for q in quarters): continue      # already reported above as a broken independence claim
+    if len(quarters) != 4 or any(q is None or q["value"] == "" or q["code"] != "Q_REPORTED" for q in quarters):
+        bad(f"{label}: labelled TTM_CHECK_INDEPENDENT_AGREE without four consecutive directly reported quarters"); continue
     total = sum(float(q["value"]) for q in quarters)
     tol = 0.5 * (sum(quantum(q["value"]) for q in quarters) + sum(quantum(i["value"]) for i in parse_trace(r["inputs"])))    # every number on both sides carries its own rounding
     if abs(total - float(r["ttm_value"])) > tol: bad(f"{label}: labelled TTM_CHECK_INDEPENDENT_AGREE but its four reported quarters add up to {total:g}, not {r['ttm_value']}")
@@ -318,6 +436,7 @@ if manifest.get("quarterly_rows") != len(quarterly) or manifest.get("ttm_rows") 
 seen_keys = set()
 for r in quarterly:
     # a cover-page row is one filing's statement of shares outstanding at its cover date (two filings may state the same date): its key includes the accession
+    if not r["fiscal_year_end"] and r["metric"] != "shares_outstanding_cover": bad(f"completeness: a {r['metric']} row without a fiscal period ({r['cik']} {r['period_end']})")
     key = (r["cik"], r["metric"], r["fiscal_year_end"], r["fiscal_quarter"]) if r["fiscal_year_end"] else (r["cik"], r["metric"], r["period_end"], r["accession"])
     if key in seen_keys: bad(f"completeness: the key {key} is published twice")
     seen_keys.add(key)
@@ -334,6 +453,10 @@ for r in quarterly:
 undated = {}                                     # fiscal slots the calendar could not date (published as Q_MISSING / NOT_REPORTED without a period end)
 for (cik, fye, fq), dated in slot_dated.items():
     if not dated: undated.setdefault(cik, []).append(day(fye))
+uncorroborated = {}                              # FY_UNCORROBORATED:<date> flags of the published calendar: years it could not corroborate (only OLD filings may rest on them)
+for c in rows(OUT / "calendar.csv"):
+    for f in (c.get("flags") or "").split(";"):
+        if f.startswith("FY_UNCORROBORATED:") and day(f.split(":", 1)[1]): uncorroborated.setdefault(c["cik"], []).append(day(f.split(":", 1)[1]))
 HISTORIC_DAYS = 365                              # an undated slot may stand for an OLD filing's period (an honest, labelled gap); a recent filing must have a dated slot
 ttm_slots = {}
 for r in ttm: ttm_slots.setdefault((r["cik"], r["metric"]), set()).add((r["fiscal_year_end"], r["fiscal_quarter"]))
@@ -350,24 +473,44 @@ for cik in sorted(expected_ciks):
         got = ttm_slots.get((cik, n), set())
         if not got <= m[n]: bad(f"completeness: company {cik} {n}: TTM rows for slots that have no quarterly row")
         for s in sorted(want - got)[:3]: bad(f"completeness: company {cik} {n}: no TTM row for {s}")
-    # every original XBRL periodic filing inside the published history has a slot
+    # every original XBRL periodic filing has a slot. The history starts at the company's FIRST such filing in the raw filing list (not at the earliest published row,
+    # which a dropped prefix would move); only an OLD filing may be covered by an undated, labelled slot, and each undated slot covers at most one filing.
     ends = slot_ends.get(cik, set())
     if not ends: bad(f"completeness: company {cik} has no fiscal period ends at all"); continue
-    earliest = min(ends)
+    filings = {}
     for h in dict.fromkeys(sub_shas.get(cik, [])):
         j = json.loads(blob(h))
         block = j["filings"]["recent"] if "filings" in j else j
         for i, form in enumerate(block.get("form", [])):
             def col(name, i=i): return (block.get(name) or [""] * (i + 1))[i] if i < len(block.get(name) or []) else ""
             if form not in ("10-Q", "10-K") or str(col("isXBRL")) not in ("1", "True", "true"): continue
-            t, report = col("acceptanceDateTime"), col("reportDate")
-            if not t or not report or t[:19] + "Z" > AS_OF.strftime(T): continue
-            rd = day(report)
-            if rd < earliest - __import__("datetime").timedelta(days=3): continue
-            if any(abs((rd - e).days) <= 7 for e in ends): continue
-            old_enough = (AS_OF.date() - day(t[:10])).days > HISTORIC_DAYS
-            if old_enough and any(0 <= (fye - rd).days <= 380 for fye in undated.get(cik, [])): continue      # an old period, published as an undated, labelled gap
-            bad(f"completeness: company {cik}: the {form} {col('accessionNumber')} for the period ending {report} has no published fiscal slot (a period disappeared)")
+            t = col("acceptanceDateTime")
+            if not t or t[:19] + "Z" > AS_OF.strftime(T): continue
+            filings[col("accessionNumber")] = (form, col("reportDate"), t[:19] + "Z")
+    dated = [day(rd) for _, rd, _ in filings.values() if rd]
+    boundary = min(dated) if dated else None
+    free_undated = sorted(undated.get(cik, []))
+    index, _ = raw_facts(cik)
+    with_facts = {accn for (_, _, accn) in index}
+    for accn, (form, report, t) in sorted(filings.items(), key=lambda x: x[1][1] or ""):
+        old_enough = (AS_OF.date() - day(t[:10])).days > HISTORIC_DAYS
+        if not report:
+            if not old_enough and accn in with_facts: bad(f"completeness: company {cik}: the recent {form} {accn} has no report date, so its quarter cannot be placed")
+            continue
+        rd = day(report)
+        if any(abs((rd - e).days) <= 7 for e in ends): continue
+        if accn not in with_facts: continue                      # no facts at all for it (an SEC-side gap the freshness check reports); nothing to place
+        use = next((fye for fye in free_undated if 0 <= (fye - rd).days <= 380), None) if old_enough else None
+        if use is not None:
+            free_undated.remove(use); continue                    # an old period, published as an undated, labelled gap (used once)
+        if old_enough and rd < min(ends) and any(abs((d - rd).days) <= 400 for d in uncorroborated.get(cik, [])):
+            checked["before_calendar"] = checked.get("before_calendar", 0) + 1; continue     # an old filing of a fiscal year the calendar flagged as uncorroborated
+        bad(f"completeness: company {cik}: the {form} {accn} for the period ending {report} has no published fiscal slot (a period disappeared)")
+    # cover-page shares: every original periodic filing whose cover states shares outstanding has a cover row
+    cover_accns = {r["accession"] for r in quarterly if r["cik"] == cik and r["metric"] == "shares_outstanding_cover"}
+    for (concept, unit, accn) in index:
+        if concept == "EntityCommonStockSharesOutstanding" and unit == "shares" and accn in filings and accn not in cover_accns:
+            bad(f"completeness: company {cik}: the cover of {filings[accn][0]} {accn} states shares outstanding, but no cover row is published")
 checked["companies"] = len(expected_ciks)
 
 # ---- 6. the machine-readable list of unreliable inputs: re-derived from the published rows by the written rules; nothing missing, nothing extra -------------------------------------------
@@ -388,7 +531,8 @@ for k in sorted(expected - listed)[:20]: bad(f"unreliable_inputs.csv: missing th
 for k in sorted(listed - expected)[:20]: bad(f"unreliable_inputs.csv: lists {k}, which the published rows do not make unreliable")
 notes.append(f"unreliable inputs listed and re-derived: {len(listed)} ({sum(1 for k in listed if k[2] == 'revenue')} revenue)")
 notes.append(f"checked against the raw documents: {checked['reported']} reported quarters, {checked['derived']} derived quarters, {checked['debt']} debt sums, {checked['ttm']} TTM values, "
-             f"{checked['instant']} instant/cover values, {checked['statement']} statement values; completeness checked for {checked['companies']} companies")
+             f"{checked['instant']} instant/cover values, {checked['statement']} statement values; completeness checked for {checked['companies']} companies "
+             f"({checked.get('before_calendar', 0)} old filings precede a calendar year flagged FY_UNCORROBORATED)")
 notes.append(f"as of {manifest['as_of_utc']}; {manifest['companies']} companies; currentness {manifest['currentness_counts']}; issues {manifest['issue_counts'] or 'none'}")
 print(json.dumps({"notes": notes, "problems": problems}, indent=1))
 sys.exit(1 if problems else 0)

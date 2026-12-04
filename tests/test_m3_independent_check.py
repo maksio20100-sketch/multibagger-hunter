@@ -178,3 +178,105 @@ def test_regression_a_duplicated_key_fails(build, tmp_path):
         rehash(out)
     code, problems = check(build, tmp_path, plant)
     assert code == 1 and any("published twice" in p for p in problems)
+
+
+# ---- Codex review cycle 1 (2026-12-04): rows the checker did not verify, a moved history boundary, partial captures, statement columns -------------------
+def mutate_row(pick, change):
+    def plant(out, _):
+        q = rows(out / "quarterly.csv")
+        r = next(r for r in q if pick(r))
+        change(r)
+        write(out / "quarterly.csv", q)
+        rehash(out)
+    return plant
+
+
+@pytest.mark.parametrize("name,pick,change,needle", [
+    ("unknown code", lambda r: r["code"] == "Q_REPORTED", lambda r: r.update(code="Q_SOMETHING_NEW"), "not a combination the checker can verify"),
+    ("blank source", lambda r: r["code"] == "Q_REPORTED", lambda r: r.update(source=""), "not a combination the checker can verify"),
+    ("derived without trace", lambda r: r["code"] == "Q_REPORTED", lambda r: r.update(source="DERIVED", code="Q_FROM_YTD", inputs=""), "without its traced inputs"),
+    ("not a number", lambda r: r["code"] == "REPORTED" and r["value"], lambda r: r.update(value="nan"), "not a finite number"),
+    ("reported value blanked", lambda r: r["code"] == "REPORTED" and r["value"], lambda r: r.update(value=""), "not an allowed empty code"),
+])
+def test_regression_every_published_number_is_a_combination_the_checker_verifies(build, tmp_path, name, pick, change, needle):
+    code, problems = check(build, tmp_path, mutate_row(pick, change))
+    assert code == 1 and any(needle in p for p in problems), (name, problems[:5])
+
+
+def test_regression_dropping_the_oldest_history_is_caught_from_the_raw_filing_list(build, tmp_path):
+    """The old boundary was the earliest PUBLISHED period: dropping a whole prefix moved it and nothing was missed."""
+    def plant(out, _):
+        q = rows(out / "quarterly.csv")
+        first = min(r["fiscal_year_end"] for r in q if r["fiscal_year_end"])
+        q = [r for r in q if r["fiscal_year_end"] != first]
+        t = [r for r in rows(out / "ttm.csv") if r["fiscal_year_end"] != first]
+        write(out / "quarterly.csv", q)
+        write(out / "ttm.csv", t)
+        m = json.loads((out / "MANIFEST.json").read_text())
+        m["quarterly_rows"], m["ttm_rows"] = len(q), len(t)
+        (out / "MANIFEST.json").write_text(json.dumps(m))
+        rehash(out)
+    code, problems = check(build, tmp_path, plant)
+    assert code == 1 and any("a period disappeared" in p for p in problems)
+
+
+def test_regression_a_capture_counts_only_once_all_its_documents_were_in_hand(build, tmp_path):
+    """The checker admitted each raw document at its own retrieval time; the builder admits a capture when its LAST document was retrieved."""
+    def plant(out, work):
+        led = work / "ledger"
+        src = rows(led / "sources.csv")
+        cik = rows(out / "quarterly.csv")[0]["cik"]
+        snap = max(s["snapshot_id"] for s in src if s["cik"] == cik)
+        late = json.loads((out / "MANIFEST.json").read_text())["as_of_utc"].replace("Z", "") + "Z"
+        late = late[:11] + "23:59:59Z" if late[11:] < "23:59:59Z" else late
+        target = next(s for s in src if s["cik"] == cik and s["snapshot_id"] == snap and s["kind"] != "companyfacts")
+        target["retrieved_utc"] = "2099-01-01T00:00:00Z"                  # one document of the capture arrived after the as-of moment
+        write(led / "sources.csv", src)
+        m = json.loads((out / "MANIFEST.json").read_text())
+        parts = []
+        paths = sorted(p for sub in ("facts", "filings") for p in (led / sub).glob("*.csv")) + [led / n for n in ("events.csv", "captures.csv", "snapshots.csv", "sources.csv")]
+        for p in paths: parts.append(f"{p.relative_to(led)}:{hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else ''}")
+        m["inputs"]["ledger_tree_sha256"] = hashlib.sha256("\n".join(parts).encode()).hexdigest()
+        (out / "MANIFEST.json").write_text(json.dumps(m))
+    code, problems = check(build, tmp_path, plant)
+    assert code == 1 and any("no raw fact" in p or "not in the raw" in p for p in problems)
+
+
+def test_regression_a_ttm_agreement_without_a_value_or_four_quarters_fails(build, tmp_path):
+    def plant(out, _):
+        t = rows(out / "ttm.csv")
+        r = next(r for r in t if r["ttm_value"] == "")
+        r["check"] = "TTM_CHECK_INDEPENDENT_AGREE"
+        write(out / "ttm.csv", t)
+        rehash(out)
+    code, problems = check(build, tmp_path, plant)
+    assert code == 1 and any("agreement claimed for a TTM that has no value" in p for p in problems)
+
+
+def statement_reader():
+    """the checker's own statement-page reader, taken from its source (the checker is a script that imports no project code)"""
+    import html as _html
+    import re as _re
+    from datetime import date as _date
+    text = CHECKER.read_text()
+    block = text[text.index("# reading an SEC rendered statement page"):text.index("# ---- 8. statement rows")]
+    ns = {"re": _re, "html": _html, "date": _date}
+    exec(block, ns)  # noqa: S102 - this repository's own checker source
+    return ns
+
+
+def test_regression_a_statement_value_is_read_from_its_row_and_period_column_not_found_anywhere_on_the_page():
+    """Codex: the old check searched the whole page for the number, so a comparative-year or nine-month figure, or another row, could validate it."""
+    from datetime import date
+    from test_statement_check import r_page_groups
+    page = r_page_groups([("us-gaap_Revenues", "Total revenues", ["203,000", "190,000", "600,000", "560,000"]),
+                          ("us-gaap_CostOfRevenue", "Cost of revenues", ["150,000", "140,000", "450,000", "420,000"])],
+                         [("3 Months Ended", ["Sep. 30, 2026", "Sep. 30, 2025"]), ("9 Months Ended", ["Sep. 30, 2026", "Sep. 30, 2025"])],
+                         title="STATEMENTS - USD ($) $ in Thousands").decode()
+    ns = statement_reader()
+    found, scale = ns["column_values"](page, "Total revenues", date(2026, 9, 30), 3)
+    assert found == [203000.0] and scale == 1000.0
+    assert ns["column_values"](page, "Total revenues", date(2026, 9, 30), 9)[0] == [600000.0]                 # the nine-month column is a different number
+    assert ns["column_values"](page, "Total revenues", date(2025, 9, 30), 3)[0] == [190000.0]                 # the comparative year too
+    assert ns["column_values"](page, "Total revenue", date(2026, 9, 30), 3)[0] == []                          # another label is not this row
+    assert ns["number"]("(1,234)") == -1234.0 and ns["number"]("1234") == 1234.0                               # with or without thousands separators

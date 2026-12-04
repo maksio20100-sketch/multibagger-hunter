@@ -90,6 +90,15 @@ def write_step_summary(text: str) -> None:
             handle.write(text)
 
 
+def github_run_tags(lm: LM.Mode) -> Dict[str, str]:
+    """For an M3 run on GitHub: the Actions run id and attempt (GitHub sets GITHUB_RUN_ID / GITHUB_RUN_ATTEMPT for every step), written into its heartbeats and
+    its verified record, so the independent remote check binds each pipeline run to exactly one GitHub run instead of guessing from times. M2 records are unchanged
+    (their audited remote check is frozen)."""
+    if lm.name == "m2" or not os.environ.get("GITHUB_RUN_ID"):
+        return {}
+    return {"github_run_id": os.environ.get("GITHUB_RUN_ID", ""), "github_run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "1")}
+
+
 def resolve_mode(args: argparse.Namespace) -> LM.Mode:
     return LM.get(getattr(args, "ledger", "") or os.environ.get(LM.LEDGER_VARIABLE, "") or "m2")
 
@@ -103,7 +112,7 @@ def build_context(args: argparse.Namespace, work: Path, target: GT.GitTarget, mo
         config=PS.PipelineConfig(request_budget=args.budget), fetch=sec_client.fetch_bytes, now=now_utc, run_id=run_id, target=target,
         policy=PS.QuarantinePolicy.load(QUARANTINE) if QUARANTINE.exists() else PS.QuarantinePolicy.none(), prov=prov, freshness_policy_path=lm.freshness_policy,
         scope=lm.scope, quarterly_policy_path=lm.quarterly_policy, dataset_verifier=dataset_verification.make_verifier(ROOT, lm.quarterly) if lm.verify_datasets else None,
-        expect_commit=args.expect_commit or None, require_clean_source=(mode == "publish"), log=print)
+        expect_commit=args.expect_commit or None, require_clean_source=(mode == "publish"), log=print, record_tags=github_run_tags(lm))
 
 
 def preflight(target: GT.GitTarget, lm: Optional[LM.Mode] = None) -> List[str]:
@@ -146,20 +155,24 @@ def cmd_run(args: argparse.Namespace) -> int:
         code = (ctx.prov or provenance.Provenance()).commit
         if mode == "publish":
             status = SB.StatusBranch(work / "status-branch", remote, status_branch)
-            status.beat(now_utc(), {"run_id": ctx.run_id, "event": "STARTED", "mode": mode, "ledger": lm.name, "code_commit": code})
+            owner = SB.StatusBranch.ledger_of(status.read())
+            if owner is not None and owner != lm.name:          # a custom status branch already bound to the other ledger: refuse before anything is polled
+                print(f"PREFLIGHT FAILED:\n  the status branch {status_branch} belongs to ledger {owner}, not {lm.name}")
+                return EXIT_PREFLIGHT
+            status.beat(now_utc(), dict({"run_id": ctx.run_id, "event": "STARTED", "mode": mode, "ledger": lm.name, "code_commit": code}, **github_run_tags(lm)))
         try:
             result = PE.run_pipeline(ctx)
         except (PE.PipelineAbort, PT.TargetError) as exc:
             print(f"STOPPED: {exc}")
             if status:
-                status.beat(now_utc(), {"run_id": ctx.run_id, "event": "FAILED", "mode": mode, "ledger": lm.name, "detail": str(exc), "code_commit": code})
+                status.beat(now_utc(), dict({"run_id": ctx.run_id, "event": "FAILED", "mode": mode, "ledger": lm.name, "detail": str(exc), "code_commit": code}, **github_run_tags(lm)))
             write_step_summary(f"### Pipeline stopped\n- {str(exc)[:300]}\n")
             return EXIT_STOPPED
         healthy = result.outcome in (PE.NO_CHANGE_OK, PE.CHANGES_CAPTURED) and result.gate_passed
         report = {"mode": mode, "run_id": ctx.run_id, "outcome": result.outcome, "gate_passed": result.gate_passed, "gate_reasons": result.gate_reasons,
                   "polled": result.polled, "captured": len(result.captured), "polls_failed": result.polls_failed, "requests": result.requests,
                   "code_commit": code, "warnings": list(target.warnings) + (status.warnings if status else []), "ledger": lm.name, "data_branch": data_branch,
-                  "datasets": result.datasets, "verification": result.verification_notes}
+                  "datasets": result.datasets, "verification": result.verification_notes, **github_run_tags(lm)}
         verified = target.latest_verified()
         if mode == "publish" and status:
             status.beat(now_utc(), dict({k: v for k, v in report.items() if k not in ("datasets", "verification")}, event="FINISHED", gate_reasons="; ".join(result.gate_reasons)[:300],
@@ -340,8 +353,8 @@ def cmd_restore_local(args: argparse.Namespace) -> int:
         target = GT.GitTarget(work / "data-branch", str(bare), branch, layout=lm.layout, log=print)
         now = now_utc()
         run_id = f"restore-{now:%Y%m%dT%H%M%SZ}"
-        try:
-            fence = target.acquire(run_id, now, timedelta(hours=1))
+        try:            # a cancelled writer leaves its lease HELD: once it has expired it is taken over (the takeover verifies the published state first)
+            fence = target.acquire_or_takeover(run_id, now, timedelta(hours=1))
         except (PT.LeaseHeld, PT.TargetError) as exc:
             print(f"the branch's lease is held (a run may be in progress): {exc}. Stop publication, wait for the lease to expire, then retry. Nothing changed.")
             return EXIT_PREFLIGHT
@@ -363,7 +376,8 @@ def cmd_restore_local(args: argparse.Namespace) -> int:
             return EXIT_PREFLIGHT
         after = git_in(repo, "rev-parse", branch).stdout.strip()
         print(f"restored: verified v{record['version']} = v{args.to_version} (checkpoint {record['checkpoint_version']}); local branch {branch} {before[:7]} -> {after[:7]}; "
-              "nothing was pushed. Push it (a fast-forward), then run the independent remote check.")
+              "nothing was pushed. Push it (a fast-forward), then run the independent remote check. If the push is REJECTED (the remote moved): reset the local "
+              "branch to the remote's head (GitHub Desktop: discard the local branch and check it out again from origin), then run restore-local again.")
         return EXIT_OK
     finally:
         shutil.rmtree(work, ignore_errors=True)

@@ -54,6 +54,15 @@ def test_regression_a_reader_expecting_m3_is_never_shown_the_inherited_m2_record
     assert not at.exception and any("belongs to ledger m2" in e.value for e in at.error)
 
 
+def test_regression_an_m3_reader_gets_nothing_when_the_publication_record_cannot_be_read(tmp_path):
+    """Codex cycle 1: without PUBLICATION.json the loader still returned the shared annual folder under the requested ledger's label."""
+    src = publish(tmp_path)
+    (tmp_path / "branch" / "data" / "PUBLICATION.json").unlink()
+    with pytest.raises(loader.DataUnavailable, match="no verified publication record"):
+        loader.load(src, "m3")
+    assert loader.load(src)["publication"] is None                             # an M2 reader still sees the draft, labelled NOT verified by the app
+
+
 def test_a_missing_dataset_is_reported_not_guessed(tmp_path):
     with pytest.raises(loader.DataUnavailable):
         loader.load(str(tmp_path))

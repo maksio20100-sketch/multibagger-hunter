@@ -69,6 +69,9 @@ def scope_problems(mode: Mode, tree_scope: Optional[dict]) -> List[str]:
     return []
 
 
+PROTECTED_BRANCHES = ("main", "master", "HEAD")
+
+
 def _bare(branch: str) -> str:
     return (branch or "").strip().removeprefix("refs/heads/")
 
@@ -80,6 +83,9 @@ def branch_problems(mode: Mode, data_branch: Optional[str] = None, status_branch
     branch would append an M3 checkpoint to it."""
     problems: List[str] = []
     data, status = _bare(data_branch or ""), _bare(status_branch or "")
+    for name in (data, status):
+        if name in PROTECTED_BRANCHES:
+            problems.append(f"{name} is a source branch, never a pipeline data or status branch")
     data_names = {m.data_branch: m.name for m in MODES.values()}
     status_names = {m.status_branch: m.name for m in MODES.values()}
     if data:

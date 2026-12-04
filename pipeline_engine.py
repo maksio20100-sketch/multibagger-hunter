@@ -84,6 +84,7 @@ class RunContext:
     freshness_policy_path: Optional[Path] = None   # M2.4: when set, statement verification, the freshness gate and the published dataset are ON
     expect_commit: Optional[str] = None            # M2.4: the source version this run MUST be running (the workflow's commit)
     require_clean_source: bool = False             # M2.4: refuse to publish from a modified source tree
+    record_tags: Dict[str, str] = field(default_factory=dict)   # extra identity written into the verified record (M3: the GitHub run id and attempt)
     dataset_verifier: Optional[Callable[["RunContext", Path], Tuple[List[str], List[str]]]] = None   # M3 cutover: (ctx, built dataset folder) -> (problems, notes); a problem blocks the pointer
     state: Any = None
     log: Callable[[str], None] = lambda s: None
@@ -495,15 +496,16 @@ def _build_dataset(ctx: RunContext, out_dir: Path) -> Tuple[Path, Dict[str, str]
     """The annual dataset for the verified ledger, built into `out_dir`, with its statement evidence tables. The fingerprint (annual rows and issues) is
     what decides whether the published dataset changed."""
     fingerprint: Dict[str, str] = {}
+    as_of = AE.AsOf(ctx.now().replace(microsecond=0))   # ONE as-of moment for both datasets (two clock reads could straddle a second: Codex review 2026-12-04)
     if ctx.freshness_policy_path:
-        AD.build_dataset(ctx.ledger_dir, ctx.universe.members, AE.AsOf(ctx.now()), ctx.freshness_policy_path, statement_checks_path(ctx), out_dir, ctx.prov)
+        AD.build_dataset(ctx.ledger_dir, ctx.universe.members, as_of, ctx.freshness_policy_path, statement_checks_path(ctx), out_dir, ctx.prov)
         for name in ("statement_checks.csv", "statement_manifest.csv"):
             if (Path(ctx.state_dir) / name).exists():
                 shutil.copyfile(Path(ctx.state_dir) / name, out_dir / name)
         fingerprint.update({name: AD.file_sha256(out_dir / name) for name in ("annual.csv", "issues.csv")})
     if ctx.quarterly_policy_path:                      # published beside the annual dataset, in the same verified commit (as data/quarterly_engineering_v1)
         qdir = out_dir / "quarterly"
-        QD.build_quarterly_dataset(ctx.ledger_dir, ctx.universe.members, AE.AsOf(ctx.now()), ctx.quarterly_policy_path, qdir, ctx.prov,
+        QD.build_quarterly_dataset(ctx.ledger_dir, ctx.universe.members, as_of, ctx.quarterly_policy_path, qdir, ctx.prov,
                                    statement_checks_path=quarterly_checks_path(ctx))
         for name in ("statement_checks_quarterly.csv", "statement_manifest_quarterly.csv"):
             if (Path(ctx.state_dir) / name).exists():
@@ -656,6 +658,7 @@ def run_pipeline(ctx: RunContext) -> RunResult:
                                        "code_commit": (ctx.prov or provenance.Provenance()).csv_fields().get("code_commit", "unknown")}
                             if fingerprint is not None:
                                 details["dataset"] = fingerprint
+                            details.update(ctx.record_tags)
                             ctx.target.advance_verified(fence, ctx.now(), checkpoint["version"], details, dataset_dir=dataset_dir)
                             _fault("after_verified")
                 finally:

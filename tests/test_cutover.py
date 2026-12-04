@@ -4,6 +4,7 @@ import argparse
 import csv
 import hashlib
 import json
+from datetime import timedelta
 import shutil
 import subprocess
 import sys
@@ -459,3 +460,37 @@ def test_the_cutover_document_gives_the_whole_sequence_the_rollback_and_the_kill
     for needle in ("github_ruleset_pipeline_protection.json", "PIPELINE_LEDGER", "PIPELINE_PUBLISH_ENABLED", "Publish branch", LM.M3.data_branch, LM.M3.status_branch,
                    "Rollback", "dry-run", "ledger = m3", "refs/heads/"):
         assert needle in body, needle
+
+
+def test_regression_the_annual_and_quarterly_datasets_share_one_as_of_moment(tmp_path):
+    """Codex cycle 1: the engine read the clock once per dataset; a build that straddled a second gave the two datasets different as-of moments."""
+    cloud = Cloud(tmp_path)
+    with_quarters(cloud)
+    ticks = {"n": 0}
+    base = cloud.env.world.clock
+
+    def moving_clock():
+        ticks["n"] += 1
+        return base + timedelta(seconds=ticks["n"])
+    seen = {}
+
+    def keep(ctx, dataset_dir):
+        seen["annual"] = json.loads((Path(dataset_dir) / "MANIFEST.json").read_text())["as_of_utc"]
+        seen["quarterly"] = json.loads((Path(dataset_dir) / "quarterly" / "MANIFEST.json").read_text())["as_of_utc"]
+        return [], []
+    r = cloud.run(quarterly_policy_path=cloud.qpolicy, dataset_verifier=keep, now=moving_clock)
+    assert r.gate_passed and seen["annual"] == seen["quarterly"]
+
+
+def test_regression_status_branches_are_bound_to_one_ledger_and_source_branches_are_never_targets(cutover):
+    """Codex cycle 1: only the built-in names were reserved; a custom status branch of one ledger could receive the other's heartbeats, and main could be a target."""
+    p = cutover
+    assert LM.branch_problems(LM.M3, "main") and LM.branch_problems(LM.M3, status_branch="main") and LM.branch_problems(LM.M2, "refs/heads/master")
+    p.env.world.advance(days=1)
+    assert PC.cmd_run(m2_args(p, mode="publish", status_branch="status/custom")) == PC.EXIT_OK                # an M2 run binds status/custom to m2
+    assert PC.cmd_bootstrap(m3_args(p, "bootstrap")) == PC.EXIT_OK
+    head = p.head("status/custom")
+    p.env.world.advance(days=1)
+    calls = len(p.env.world.calls)
+    assert PC.cmd_run(m3_args(p, mode="publish", status_branch="status/custom")) == PC.EXIT_PREFLIGHT         # an M3 run may not write there
+    assert p.head("status/custom") == head and len(p.env.world.calls) == calls

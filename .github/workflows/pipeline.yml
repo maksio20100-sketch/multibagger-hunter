@@ -21,6 +21,8 @@
 #
 # Secrets: SEC_USER_AGENT (repository secret, your contact for the SEC). The git token is the workflow's own short-lived GITHUB_TOKEN (never stored anywhere).
 name: M2 pipeline
+# The run's title names the mode and the ledger, so the GitHub run list (and the independent remote check) can tell M2 runs from M3 runs.
+run-name: "M2 pipeline: ${{ inputs.mode || 'publish' }}, ledger ${{ inputs.ledger || vars.PIPELINE_LEDGER || 'm2' }}"
 
 on:
   workflow_dispatch:

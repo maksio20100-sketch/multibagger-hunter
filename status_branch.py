@@ -20,7 +20,7 @@ HEARTBEAT = "heartbeat.json"
 HISTORY = "history.jsonl"
 HISTORY_LIMIT = 500
 ALLOWED = ("run_id", "event", "outcome", "polled", "captured", "polls_failed", "requests", "gate_passed", "gate_reasons", "code_commit", "mode", "ledger",
-           "verified_version", "lease_version", "detail")
+           "verified_version", "lease_version", "detail", "github_run_id", "github_run_attempt")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -50,14 +50,26 @@ class StatusBranch(GitClone):
         path = self.workdir / HEARTBEAT
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
+    @staticmethod
+    def ledger_of(heartbeat: Optional[Dict[str, Any]]) -> Optional[str]:
+        """The ledger a status branch belongs to: the one its heartbeats record (heartbeats from before the M3 cutover carry none and are M2's). None = empty branch."""
+        if not heartbeat or "last_beat" not in heartbeat:
+            return None
+        return heartbeat["last_beat"].get("ledger") or "m2"
+
     def beat(self, now: datetime, details: Dict[str, Any], success: Optional[bool] = None) -> bool:
-        """Record a heartbeat. `success=True` also moves `last_success_utc`. Returns False (and keeps a warning) if it could not be written."""
+        """Record a heartbeat. `success=True` also moves `last_success_utc`. Returns False (and keeps a warning) if it could not be written.
+        A status branch belongs to ONE ledger: a heartbeat of another ledger is refused (whatever branch name an override chose)."""
         entry = dict(clean(details), utc=_fmt(now))
         for attempt in range(3):
             try:
                 self.sync()
                 path = self.workdir / HEARTBEAT
                 current = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+                owner = self.ledger_of(current)
+                if owner is not None and owner != (entry.get("ledger") or "m2"):
+                    self.warnings.append(f"heartbeat not written: {self.branch} belongs to ledger {owner}, not {entry.get('ledger') or 'm2'}")
+                    return False
                 current["last_beat"] = entry
                 if success:
                     current["last_success"] = entry
