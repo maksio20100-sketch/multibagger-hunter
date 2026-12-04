@@ -1,0 +1,102 @@
+{
+ "purpose": "Rehearsal of the M3 cloud cutover on the FINAL code after three Codex review-and-fix cycles: a LOCAL bare repository standing in for GitHub, the REAL SEC. Nothing was pushed to GitHub.",
+ "date_utc": "2026-12-04",
+ "source_commit": "8bbd340",
+ "setup": {
+  "m2_data_branch": "c31e3e424471b618b6dfd57ca143b4949a4dc212",
+  "m2_status_branch": "d193546d5f55a537e906eac7735fc1f7570b334b",
+  "m3_data_branch_bootstrapped_local": "731d5902280c9a0a536438b2b6b1cea330eaee7d"
+ },
+ "runs": [
+  {
+   "step": "m3 dry-run",
+   "outcome": "CHANGES_CAPTURED",
+   "gate_passed": true,
+   "polled": 100,
+   "captured": 4,
+   "requests": 231,
+   "checkers": "annual and quarterly: no problems",
+   "branches_changed": false
+  },
+  {
+   "step": "m3 publish 1 (GITHUB_RUN_ID 101)",
+   "outcome": "CHANGES_CAPTURED",
+   "gate_passed": true,
+   "polled": 100,
+   "captured": 4,
+   "requests": 231,
+   "checkers": "annual and quarterly: no problems"
+  },
+  {
+   "step": "m3 publish 2 (GITHUB_RUN_ID 102)",
+   "outcome": "NO_CHANGE_OK",
+   "gate_passed": true,
+   "polled": 100,
+   "captured": 0,
+   "requests": 105,
+   "checkers": "annual and quarterly: no problems",
+   "note": "no capture, dataset fingerprints identical; the pointer advanced (v3) because the ledger tree changed (fetch_manifest.csv records every fetch): pre-existing engine behaviour, documented"
+  },
+  {
+   "step": "m2 dry-run (rollback check)",
+   "outcome": "CHANGES_CAPTURED",
+   "gate_passed": true,
+   "polled": 100,
+   "captured": 4,
+   "requests": 108
+  },
+  {
+   "step": "watchdogs",
+   "m3": "OK",
+   "m2": "STALE (the real M2 status branch's last success was 80 hours earlier: no GitHub runs since 2026-12-01; expected)"
+  }
+ ],
+ "independent_remote_check": {
+  "script": "verification/m3_independent_remote_check.py (LEDGER_FOLDER=ledger_engineering_v2, real KNOWN commits)",
+  "github_runs": "synthesized from the heartbeat times (runs 101, 102 publish ledger m3; an M2 dry-run; a watchdog), since the stand-in is not GitHub",
+  "problems": [],
+  "warnings": [],
+  "notes": [
+   "A: 55 commits, straight line, 26 by the pipeline identity, all 10 pre-publication commits present",
+   "B: 13 lease versions, holders ['bootstrap', 'publish-20261201T152429Z', 'publish-20261204T232927Z', 'publish-20261204T233555Z'], last state released",
+   "C: 400 evidence files, 0 fail their fingerprint; the latest checkpoint names 400",
+   "D: 5 checkpoints, 2 trees present and intact",
+   "E: verified v3 -> checkpoint 5 run publish-20261204T233555Z; published ledger = verified tree (420 files byte-identical); dataset fingerprints match",
+   "F: manifest as of 2026-12-04T23:37:22Z, built from source 8bbd340 (clean), 100 companies, 1413 rows, issues none",
+   "F: quarterly manifest: 100 companies, 88985 quarterly rows, 49797 TTM rows, currentness {'CURRENT': 100}",
+   "G: 106 journal transactions, all committed, none open",
+   "H: ledger m3; publisher run publish-20261204T233555Z (GitHub run 102, source 8bbd340); GitHub runs bound to this status branch [('101', '1'), ('102', '1')]; 1 runs of the other ledger; last success publish-20261204T233555Z 0:01:30.329376 before the check",
+   "I: the publishing run used source 8bbd340 on main; every run bound here ran a commit in main's history",
+   "J: 1382 published text files scanned: no credential-like text, no e-mail address in the pipeline's files"
+  ]
+ },
+ "dataset_checkers_on_fresh_clone": {
+  "annual": {
+   "problems": []
+  },
+  "quarterly": {
+   "problems": [],
+   "notes": [
+    "unreliable inputs listed and re-derived: 2127 (393 revenue)",
+    "checked against the raw documents: 27436 reported quarters, 10600 derived quarters, 2526 debt sums, 27133 TTM values, 29663 instant/cover values, 4 statement values; completeness checked for 100 companies (1 old filings precede a calendar year flagged FY_UNCORROBORATED)",
+    "as of 2026-12-04T23:37:22Z; 100 companies; currentness {'CURRENT': 100}; issues none"
+   ]
+  }
+ },
+ "recovery": {
+  "restore_v1_inherited_m2": "REFUSED (another ledger's publication)",
+  "restore_v2": "verified v4 restores v2 (replacing v3), pushed as a fast-forward",
+  "remote_check_after_restore": {
+   "problems": [],
+   "warnings": []
+  }
+ },
+ "m2_branches_identical_before_and_after_every_step": true,
+ "sec_requests": 675,
+ "not_exercised": [
+  "the real GitHub workflow runs (run-name, GITHUB_RUN_ID/ATTEMPT from Actions)",
+  "the push through GitHub Desktop",
+  "the ruleset edit",
+  "a real GitHub run list from the API"
+ ]
+}

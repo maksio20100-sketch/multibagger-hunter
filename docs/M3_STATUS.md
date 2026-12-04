@@ -1,4 +1,4 @@
-# M3 status: quarterly financial data (2026-12-02) — implemented, tested, verified locally; cutover PREPARED and REHEARSED; NOT published, NOT cut over
+# M3 status: quarterly financial data (2026-12-04) — implemented, tested, verified locally; cutover PREPARED, REVIEWED (Codex, 4 rounds) and RE-REHEARSED on the final code; NOT published, NOT cut over
 
 Approved scope: `docs/M3_METHODOLOGY.md` (v2). Nothing in this list has been pushed, deployed or scheduled, and the cloud ledger and workflows are unchanged (still the M2 scope).
 
@@ -20,6 +20,10 @@ Everything needed to publish M3 safely is prepared locally; **nothing was pushed
 * Revenue conflicts: `docs/M3_REVENUE_CONFLICTS.md` (4 recent material cases at 3 companies; 126 of 132 conflicts are older than 24 months) and the machine-readable `unreliable_inputs.csv` published with the quarterly dataset (re-derived by the independent checker) for M4 and M5.
 * Workflows have a `ledger` input and read the `PIPELINE_LEDGER` variable for scheduled runs; `config/github_ruleset_pipeline_protection.json` is the desired state of the EXISTING ruleset (one added branch pattern).
 
+## Review and re-rehearsal (2026-12-04)
+* An independent Codex review of the cutover found real defects (cross-ledger writes through CLI overrides, a fail-open independent checker, silently skipped freshness cases, TTM agreement labels claimed at another restatement vintage, a remote check that could not verify M3, no recovery path). They were fixed in `988ddf5`, and three further Codex review-and-fix cycles (`b670f9c`, `52e5326`, `8bbd340`) closed every finding confirmed in code, each with a regression test that fails without its fix. Details: `docs/M3_CUTOVER.md` sections 2, 4 and 6; methodology corrections dated 2026-12-04 in `docs/M3_METHODOLOGY.md` (no published values change; 676 TTM rows lose an agreement label they did not earn).
+* Re-rehearsal on `8bbd340` with the real SEC: dry run, two publishes, M2 rollback, the independent remote check on fresh clones (no problems, no warnings), a restore exercised end to end; M2 branches byte-identical throughout. Record: `verification/records/m3_cutover_rehearsal_2026-12-04.json`.
+
 ## Real-data results (the 100 companies, as of the baseline moment 2026-12-01T15:25:28Z)
 * Recent fiscal years resolve about 97% of quarter slots: reported 73-75%, derived Q4 about 22%, missing 3-6%.
 * Reported-versus-derived checks: revenue 2,426 agree (202 of them at the original vintage), 117 disagree (kept as reported, flagged); operating income similar. TTM: 27,111 values published; 721 of the 38,703 additive TTM slots are `TTM_CONFLICT` (four reported quarters contradict the cumulative figures: no number published), 10,326 `TTM_NOT_AVAILABLE`, 356 `CONCEPT_INCOMPATIBLE`, 189 `TTM_CALENDAR_BREAK`.
@@ -28,7 +32,7 @@ Everything needed to publish M3 safely is prepared locally; **nothing was pushed
 * The seven statement-verified newest 10-Qs (Meritage derived from segments; Benchmark, Sarepta, TSSI, Harley, Antero, Xylem read directly) and the two Q2 filings of Meritage and Benchmark are recorded with their true retrieval times (all RECONSTRUCTED: seed-era filings).
 
 ## Where things are (all local)
-* `main` holds all code, tests, policies and the independent checkers (`verification/`), and the records `verification/records/m3_quarterly_check_2026-12-01.json`, `m3_revenue_conflicts_2026-12-01.json`, `m3_cutover_rehearsal_2026-12-02.json`.
+* `main` holds all code, tests, policies and the independent checkers (`verification/`), and the records `verification/records/m3_quarterly_check_2026-12-01.json`, `m3_revenue_conflicts_2026-12-01.json`, `m3_cutover_rehearsal_2026-12-02.json`, `m3_cutover_rehearsal_2026-12-04.json`.
 * Local branch `data/m3-ledger-engineering-v2` = `731d590` (7 commits on the M2 baseline `c31e3e4`): `data/ledger_engineering_v2`, the seed quarterly dataset `data/quarterly_engineering_v1` (an older build, superseded by the first M3 publish), the regression record, and the cut-over bootstrap (checkpoint 3, 316 evidence files, `data/UNVERIFIED_M3_SEED.md`; its only verified record is the inherited M2 one, see `docs/M3_CUTOVER.md` §2.3). **Unpublished** so that it cannot collide with the pipeline's writes.
 * Evidence: both backups updated (3,650 files each, fingerprints re-checked).
 
