@@ -37,8 +37,8 @@ def main_repo(tmp_path, qpolicy):
     return repo, subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def job(run_id, sha, at, name="M2 pipeline", conclusion="success", ledger="m3"):
-    return {"id": run_id, "name": name, "display_title": f"M2 pipeline: publish, ledger {ledger}", "run_attempt": 1, "head_sha": sha, "head_branch": "main",
+def job(run_id, sha, at, name="M2 pipeline", conclusion="success", ledger="m3", attempt=1):
+    return {"id": run_id, "name": name, "display_title": f"M2 pipeline: publish, ledger {ledger}", "run_attempt": attempt, "head_sha": sha, "head_branch": "main",
             "conclusion": conclusion, "created_at": (at - timedelta(minutes=2)).strftime(T),
             "jobs": [{"name": "publish", "conclusion": conclusion, "started_at": (at - timedelta(minutes=1)).strftime(T), "completed_at": (at + timedelta(minutes=1)).strftime(T)}]}
 
@@ -74,9 +74,11 @@ def test_the_remote_checker_verifies_a_real_m3_cutover_and_rejects_the_inherited
     assert PC.cmd_run(p.args("run", ledger="m2", mode="publish", expect_commit=sha[:7])) == PC.EXIT_OK
     p.env.world.advance(hours=6)
     second = p.env.world.clock
-    monkeypatch.setenv("GITHUB_RUN_ID", "3")
+    monkeypatch.setenv("GITHUB_RUN_ID", "1")                                                        # a RE-RUN of GitHub run 1: same id, attempt 2 (Codex cycle 2)
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
     assert PC.cmd_run(m3_args(p, mode="publish", expect_commit=sha[:7])) == PC.EXIT_OK                          # nothing changed: nothing republished
-    runs.append(job(3, sha, second))
+    monkeypatch.delenv("GITHUB_RUN_ATTEMPT")
+    runs.append(job(1, sha, second, attempt=2))
     runs.append({"id": 4, "name": "M2 pipeline watchdog", "head_sha": sha, "head_branch": "main", "conclusion": "success",
                  "created_at": (second + timedelta(minutes=30)).strftime(T), "jobs": []})
     data = clone(p.remote, M3_DATA, tmp_path / "data")
@@ -93,17 +95,17 @@ def test_the_remote_checker_verifies_a_real_m3_cutover_and_rejects_the_inherited
     assert code == 1 and any("not an M3 publication" in x for x in report["problems"])
     (data / "data" / "PUBLICATION.json").write_text(json.dumps(record))
     # binding by GitHub run id, both directions (Codex cycle 1: timestamps alone could credit the wrong job)
-    code, report = run_checker(tmp_path, data, status, repo, [r for r in runs if r["id"] != 3], second + timedelta(hours=1))
-    assert code == 1 and any("names GitHub run 3, which is not in the run list" in x for x in report["problems"])
-    failed = [dict(r, jobs=[dict(r["jobs"][0], conclusion="failure")]) if r["id"] == 1 else r for r in runs]
+    code, report = run_checker(tmp_path, data, status, repo, [r for r in runs if not (r["id"] == 1 and r.get("run_attempt") == 2)], second + timedelta(hours=1))
+    assert code == 1 and any("names GitHub run 1 attempt 2, which is not in the run list" in x for x in report["problems"])
+    failed = [dict(r, jobs=[dict(r["jobs"][0], conclusion="failure")]) if (r["id"], r.get("run_attempt")) == (1, 1) else r for r in runs]
     code, report = run_checker(tmp_path, data, status, repo, failed, second + timedelta(hours=1))
     assert code == 1 and any("its GitHub job did not succeed" in x for x in report["problems"])
-    relabelled = [dict(r, display_title="M2 pipeline: publish, ledger m2") if r["id"] == 1 else r for r in runs]      # an M2 run offered as evidence for M3
+    relabelled = [dict(r, display_title="M2 pipeline: publish, ledger m2") if (r["id"], r.get("run_attempt")) == (1, 1) else r for r in runs]      # an M2 run offered as evidence for M3
     code, report = run_checker(tmp_path, data, status, repo, relabelled, second + timedelta(hours=1))
     assert code == 1 and any("is not an M2-pipeline run of ledger m3" in x for x in report["problems"])
     orphan = runs + [job(9, sha, second + timedelta(hours=2))]                                     # an M3 publish job that left no heartbeat
     code, report = run_checker(tmp_path, data, status, repo, orphan, second + timedelta(hours=3))
-    assert code == 1 and any("GitHub run 9 published ledger m3 successfully but left no heartbeat" in x for x in report["problems"])
+    assert code == 1 and any("GitHub run 9 attempt 1 published ledger m3 successfully but left no heartbeat" in x for x in report["problems"])
     overlapping = [dict(r, jobs=[dict(r["jobs"][0], started_at=(first - timedelta(hours=1)).strftime(T), completed_at=(second + timedelta(hours=1)).strftime(T))]) if r["id"] == 2 else r for r in runs]
     code, report = run_checker(tmp_path, data, status, repo, overlapping, second + timedelta(hours=1))
     assert code == 0, report["problems"]                                                          # a long, overlapping job of the OTHER ledger is no longer confusing
@@ -198,4 +200,54 @@ def test_recovery_restore_local_puts_an_earlier_verified_version_back_and_the_re
     forged["details"]["replaced_version"] = 2
     rec.write_text(json.dumps(forged))
     code, report = run_checker(tmp_path, data, status, repo, runs, bad_at + timedelta(hours=2))
-    assert code == 1 and any("restore record does not match" in x for x in report["problems"])
+    assert code == 1 and any("restore record v4 does not match" in x for x in report["problems"])
+    # a restore OF a restore (Codex cycle 2): v5 is bad again, v6 puts v4 (= v2) back; the chain leads to v2's publishing run
+    cik2 = p.env.ciks[1]
+    p.env.world.add_filing(cik2, f"Q4-{cik2}", form="10-Q", filed="2026-12-05", report="2026-10-31", accepted="2026-12-05T12:00:00.000Z", facts=[(555, "2026-08-01", "2026-10-31")])
+    p.env.world.advance(days=3)
+    worse_at = p.env.world.clock
+    monkeypatch.setenv("GITHUB_RUN_ID", "5")
+    assert PC.cmd_run(m3_args(p, mode="publish", expect_commit=sha[:7])) == PC.EXIT_OK
+    assert json.loads(git(p.remote, "show", f"{M3_DATA}:data/PUBLICATION.json"))["verified_version"] == 5
+    again = fresh_owner_clone("owner-again")
+    p.env.world.advance(hours=1)
+    assert PC.cmd_restore_local(argparse.Namespace(repo_dir=again, data_branch="", ledger="m3", to_version=4, reason="v5 wrong as well")) == PC.EXIT_OK
+    assert subprocess.run(["git", "push", "-q", "origin", f"{M3_DATA}:{M3_DATA}"], cwd=again, capture_output=True).returncode == 0
+    assert {n: git(p.remote, "show", f"{M3_DATA}:data/{n}") for n in good} == good
+    runs2 = runs[:2] + [job(5, sha, worse_at), {"id": 6, "name": "M2 pipeline watchdog", "head_sha": sha, "head_branch": "main", "conclusion": "success",
+                                                 "created_at": (worse_at + timedelta(minutes=30)).strftime(T), "jobs": []}]
+    data2 = clone(p.remote, M3_DATA, tmp_path / "data2")
+    status2 = clone(p.remote, M3_STATUS, tmp_path / "status2")
+    code, report = run_checker(tmp_path, data2, status2, repo, runs2, worse_at + timedelta(hours=2))
+    assert code == 0 and report["problems"] == [], report["problems"]
+    assert any("RESTORES v4" in n for n in report["notes"]) and any("RESTORES v2" in n for n in report["notes"])
+
+
+def test_regression_a_first_publication_cancelled_after_its_verified_push_is_sound_with_warnings(cutover, tmp_path, monkeypatch):
+    """Codex cycle 2: with no success heartbeat yet the checker crashed, and the lease the cancelled run left held was reported as a publication fault."""
+    p = cutover
+    repo, sha = main_repo(tmp_path, PC.LM.MODES["m3"].quarterly_policy)
+    monkeypatch.setattr(PC.provenance, "git_provenance", lambda root: provenance.Provenance(commit=sha[:7], source_dirty=False, data_dirty=False))
+    assert PC.cmd_bootstrap(m3_args(p, "bootstrap")) == PC.EXIT_OK
+    p.env.world.advance(days=1)
+    at = p.env.world.clock
+    monkeypatch.setenv("GITHUB_RUN_ID", "1")
+    assert PC.cmd_run(m3_args(p, mode="publish", expect_commit=sha[:7])) == PC.EXIT_OK
+    data = clone(p.remote, M3_DATA, tmp_path / "data")
+    status = clone(p.remote, M3_STATUS, tmp_path / "status")
+    # what a cancellation right after the verified push leaves: only the STARTED heartbeat, and a lease still held
+    hist = [l for l in (status / "history.jsonl").read_text().splitlines() if '"STARTED"' in l]
+    (status / "history.jsonl").write_text("\n".join(hist) + "\n")
+    (status / "heartbeat.json").write_text(json.dumps({"last_beat": json.loads(hist[-1])}))
+    leases = sorted((data / "pipeline" / "lease").glob("*.json"))
+    last = json.loads(leases[-1].read_text())
+    held = dict(last, version=last["version"] + 1, holder="publish-cancelled", state="held", acquired_utc=at.strftime(T), expires_utc=(at + timedelta(hours=3)).strftime(T), takeover_of=None)
+    (data / "pipeline" / "lease" / f"{held['version']:06d}.json").write_text(json.dumps(held))
+    ident = ["-c", "user.name=multibagger-pipeline", "-c", "user.email=pipeline@users.noreply.github.com"]
+    for repo_dir, msg in ((data, f"lease v{held['version']} acquired by publish-cancelled"), (status, "heartbeat")):
+        subprocess.run(["git", *ident, "add", "-A"], cwd=repo_dir, check=True, capture_output=True)
+        subprocess.run(["git", *ident, "commit", "-q", "-m", msg], cwd=repo_dir, check=True, capture_output=True)
+    runs = [job(1, sha, at, conclusion="cancelled")]
+    code, report = run_checker(tmp_path, data, status, repo, runs, at + timedelta(hours=1))
+    assert code == 0, report["problems"]
+    assert any("no successful run is recorded" in w for w in report["warnings"]) and any("is held, not released" in w for w in report["warnings"])

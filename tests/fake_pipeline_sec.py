@@ -55,9 +55,13 @@ class World:
         self.co[cik]["filings"] = [f for f in self.co[cik]["filings"] if f["accn"] != accn]
 
     def add_fact(self, cik: int, accn: str, concept: str, val: float, start: str = "2025-01-01", end: str = "2025-12-31", form: str = "10-K",
-                 filed: str = "2026-02-20") -> None:
+                 filed: str = "2026-02-20", taxonomy: str = "us-gaap", unit: str = "USD") -> None:
         self.co[cik]["facts"].append({"concept": concept, "val": val, "start": start, "end": end, "accn": accn, "form": form, "filed": filed,
-                                      "visible_from": self.clock})
+                                      "visible_from": self.clock, "taxonomy": taxonomy, "unit": unit})
+
+    def remove_fact(self, cik: int, accn: str, concept: str) -> None:
+        """the SEC withdraws a fact from the company facts"""
+        self.co[cik]["facts"] = [f for f in self.co[cik]["facts"] if not (f["accn"] == accn and f["concept"] == concept)]
 
     def serve_statement(self, cik: int, accn: str, page: bytes, short_name: str = "CONSOLIDATED STATEMENTS OF OPERATIONS", page_name: str = "R4.htm") -> None:
         base = f"https://www.sec.gov/Archives/edgar/data/{cik}/{accn.replace('-', '')}"
@@ -84,13 +88,13 @@ class World:
         return {"cik": str(cik), "filings": {"recent": cols, "files": []}}
 
     def _facts(self, cik: int) -> Dict[str, Any]:
-        by_concept: Dict[str, List[Dict[str, Any]]] = {}
+        out: Dict[str, Dict[str, Any]] = {"us-gaap": {}, "dei": {}}
         for f in self.co[cik]["facts"]:
             if f["visible_from"] <= self.clock:
-                by_concept.setdefault(f["concept"], []).append(
+                node = out.setdefault(f.get("taxonomy", "us-gaap"), {}).setdefault(f["concept"], {"units": {}})
+                node["units"].setdefault(f.get("unit", "USD"), []).append(
                     {"start": f["start"], "end": f["end"], "val": f["val"], "accn": f["accn"], "form": f["form"], "filed": f["filed"], "fy": 2026, "fp": "FY"})
-        us_gaap = {c: {"units": {"USD": entries}} for c, entries in sorted(by_concept.items())}
-        return {"cik": cik, "facts": {"us-gaap": us_gaap, "dei": {}}}
+        return {"cik": cik, "facts": {tax: dict(sorted(concepts.items())) for tax, concepts in out.items()}}
 
     def fetch(self, url: str):
         self.calls.append(url)

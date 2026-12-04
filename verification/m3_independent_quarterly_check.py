@@ -108,16 +108,24 @@ if manifest.get("basis", "acceptance") != "acceptance": bad(f"manifest: basis {m
 _cache = {}
 
 
+def _facts_index(doc):
+    index = {}
+    for tax, concepts in doc["facts"].items():
+        for concept, node in concepts.items():
+            for unit, entries in node["units"].items():
+                for e in entries: index.setdefault((concept, unit, e["accn"]), []).append(e)
+    return index
+
+
 def raw_facts(cik):
+    """the ACTIVE facts: the newest admitted Company Facts document is the company's complete state at that capture (a fact the SEC withdrew is gone, a value it
+    restored is back: A -> B -> A ends at A). Order is the order the captures became known; identical documents are NOT collapsed."""
     if _cache.get("cik") != cik:
-        latest = {}                            # one value per (concept, unit, accession, start, end): the version of the LATEST admitted capture
-        for h in dict.fromkeys(facts_shas.get(cik, [])):
-            for tax, concepts in json.loads(blob(h))["facts"].items():
-                for concept, node in concepts.items():
-                    for unit, entries in node["units"].items():
-                        for e in entries: latest[(concept, unit, e["accn"], e.get("start") or "", e["end"])] = e
-        index = {}
-        for (concept, unit, accn, _, _), e in latest.items(): index.setdefault((concept, unit, accn), []).append(e)
+        docs = facts_shas.get(cik, [])
+        index = _facts_index(json.loads(blob(docs[-1]))) if docs else {}
+        ever = {}                              # every version any admitted capture showed: only for inputs a row labels VINTAGE_ORIGINAL (as first reported)
+        for h in dict.fromkeys(docs):
+            for k, entries in _facts_index(json.loads(blob(h))).items(): ever.setdefault(k, []).extend(entries)
         accepted = {}
         for h in dict.fromkeys(sub_shas.get(cik, [])):
             j = json.loads(blob(h))
@@ -125,24 +133,30 @@ def raw_facts(cik):
             for i, a in enumerate(block.get("accessionNumber", [])):
                 t = (block.get("acceptanceDateTime") or [""] * (i + 1))[i]
                 if t: accepted[a] = t[:19] + "Z"
-        _cache.update(cik=cik, index=index, accepted=accepted)
+        _cache.update(cik=cik, index=index, accepted=accepted, ever=ever)
     return _cache["index"], _cache["accepted"]
 
 
-def find(cik, concept, unit, accn, start, end, value):
-    index, _ = raw_facts(cik)
+def raw_facts_ever(cik):
+    raw_facts(cik)
+    return _cache["ever"]
+
+
+def find(cik, concept, unit, accn, start, end, value, original=False):
+    index = raw_facts_ever(cik) if original else raw_facts(cik)[0]
     for e in index.get((concept, unit, accn), []):
         if str(e.get("start") or "") == start and str(e.get("end")) == end and abs(float(e["val"]) - float(value)) < 1e-9:
             return e
     return None
 
 
-def input_checks(cik, label, inputs):
-    """every traced input exists in the raw facts with its value and accession and was accepted by the as-of moment, at the time the raw filing list states"""
+def input_checks(cik, label, inputs, original=False):
+    """every traced input exists in the ACTIVE raw facts (or, for a row labelled VINTAGE_ORIGINAL, in some admitted version) with its value and accession, and was
+    accepted by the as-of moment, at the time the raw filing list states"""
     _, accepted = raw_facts(cik)
     for i in inputs:
         if i["role"] == "statement": continue
-        if find(cik, i["concept"], i["unit"] if i.get("unit") else None, i["accession"], i["start"], i["end"], i["value"]) is None:
+        if find(cik, i["concept"], i["unit"] if i.get("unit") else None, i["accession"], i["start"], i["end"], i["value"], original) is None:
             bad(f"{label}: input {i['role']} {i['concept']} {i['start']}..{i['end']} = {i['value']} ({i['accession']}) is not in the raw company facts")
             continue
         raw_time = accepted.get(i["accession"])
@@ -169,6 +183,8 @@ checked = {"reported": 0, "derived": 0, "ttm": 0, "debt": 0}
 VALUE_CODES = {("REPORTED", "Q_REPORTED"), ("REPORTED", "REPORTED"), ("REPORTED", "REPORTED_AT_COVER_DATE"), ("DERIVED", "Q_FROM_YTD"), ("DERIVED", "Q4_DERIVED"),
                ("STATEMENT", "Q_DERIVED_FROM_STATEMENT"), ("STATEMENT", "Q_RESOLVED_BY_STATEMENT")} | {(src, f"DEBT_R{k}") for src in ("REPORTED", "DERIVED") for k in (1, 2, 3, 4)}
 TTM_VALUE_CODES = {"TTM_FY_REPORTED", "TTM_FY_PLUS_YTD_DELTA"}
+FLOW = ("revenue", "gross_profit", "operating_income", "net_income", "net_income_incl_nci", "operating_cash_flow", "capex", "eps_diluted", "diluted_shares")
+INSTANT = ("cash", "debt", "equity", "liabilities_and_equity", "total_assets", "total_liabilities")
 TTM_EMPTY_OK = {"NOT_ADDITIVE", "TTM_NOT_AVAILABLE", "TTM_CALENDAR_BREAK", "TTM_CONFLICT", "CONCEPT_INCOMPATIBLE", "OUT_OF_LEDGER_SCOPE"}
 
 
@@ -187,6 +203,10 @@ for r in quarterly:
         continue
     if not finite(r["value"]): bad(f"{label}: value {r['value']!r} is not a finite number"); continue
     if (r["source"], r["code"]) not in VALUE_CODES: bad(f"{label}: source {r['source']!r} with code {r['code']!r} is not a combination the checker can verify"); continue
+    kind = "debt" if r["metric"] == "debt" else "cover" if r["metric"] == "shares_outstanding_cover" else "instant" if r["metric"] in INSTANT else "flow" if r["metric"] in FLOW else "?"
+    allowed_codes = {"debt": {f"DEBT_R{k}" for k in (1, 2, 3, 4)}, "cover": {"REPORTED_AT_COVER_DATE"}, "instant": {"REPORTED"},
+                     "flow": {"Q_REPORTED", "Q_FROM_YTD", "Q4_DERIVED"} | ({"Q_DERIVED_FROM_STATEMENT", "Q_RESOLVED_BY_STATEMENT"} if r["metric"] == "revenue" else set())}.get(kind, set())
+    if r["code"] not in allowed_codes: bad(f"{label}: code {r['code']} is not a valid code for the {kind} metric {r['metric']} (its number would go unverified)"); continue
     if r["source"] == "DERIVED" and not r["inputs"]: bad(f"{label}: a derived value without its traced inputs")
 for r in ttm:
     label = f"{r['ticker']} TTM {r['metric']} {r['fiscal_year_end']} Q{r['fiscal_quarter']}"
@@ -221,7 +241,7 @@ for r in quarterly:
     if r["source"] == "DERIVED" and r["inputs"] and r["metric"] not in ("debt",):
         inputs = parse_trace(r["inputs"])
         for i in inputs: i["unit"] = UNITS.get(r["metric"], "USD")
-        input_checks(r["cik"], label, inputs)
+        input_checks(r["cik"], label, inputs, "VINTAGE_ORIGINAL" in r["flags"])
         if r["metric"] != "revenue" and len({i["concept"] for i in inputs}) != 1: bad(f"{label}: derivation mixes accounting concepts {sorted({i['concept'] for i in inputs})}")
         v = {i["role"]: i["value"] for i in inputs}
         want = None
@@ -233,7 +253,7 @@ for r in quarterly:
     if r["source"] == "DERIVED" and r["metric"] == "debt" and r["inputs"]:
         inputs = parse_trace(r["inputs"])
         for i in inputs: i["unit"] = "USD"
-        input_checks(r["cik"], label, inputs)
+        input_checks(r["cik"], label, inputs, "VINTAGE_ORIGINAL" in r["flags"])
         names = [i["concept"] for i in inputs]
         if len(set(names)) != len(names): bad(f"{label}: a debt piece is counted twice")
         recipes = {"DEBT_R1": ({"DebtCurrent", "LongTermDebtNoncurrent"}, set()), "DEBT_R2": ({"LongTermDebtCurrent", "LongTermDebtNoncurrent"}, {"ShortTermBorrowings"}),
@@ -262,7 +282,7 @@ for r in ttm:
     inputs = parse_trace(r["inputs"])
     for i in inputs: i["unit"] = "USD"
     if r["metric"] != "revenue" and len({i["concept"] for i in inputs}) != 1: bad(f"{label}: TTM mixes accounting concepts")
-    input_checks(r["cik"], label, inputs)
+    input_checks(r["cik"], label, inputs, "VINTAGE_ORIGINAL" in r["flags"])
     v = {i["role"]: i["value"] for i in inputs}
     want = v["FY"] if r["code"] == "TTM_FY_REPORTED" else v["FY(prior)"] + [x for k, x in v.items() if k.startswith("YTD(") and "prior" not in k][0] - [x for k, x in v.items() if k.startswith("YTD(") and "prior" in k][0]
     if abs(want - float(r["ttm_value"])) > 1e-6: bad(f"{label}: recomputed {want} != published {r['ttm_value']}")
@@ -301,6 +321,8 @@ for r in quarterly:
     checked["instant"] += 1
 
 # reading an SEC rendered statement page (R*.htm): the row by its label, the column by its period (header dates) and length ("3 Months Ended" / "12 Months Ended")
+QUARTER_GROUP = re.compile(r"(3 Months|Three Months|13 Weeks|12 Weeks|14 Weeks) Ended", re.I)      # the period headers SEC statement pages use for a quarter
+ANNUAL_GROUP = re.compile(r"(12 Months|Twelve Months|52 Weeks|53 Weeks|1 Year|Year) Ended", re.I)       # ... and for a year
 MON = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
 
 
@@ -339,7 +361,8 @@ def statement_layout(text, period_end, months):
         dates = [header_date(c) for c, _ in second]
     else:
         dates, groups = [header_date(c) for c, _ in rows[0][1:]], [""] * len(rows[0][1:])
-    cols = [i for i, d in enumerate(dates) if d and abs((d - period_end).days) <= 3 and (not groups[i] or groups[i].startswith(f"{months} Months"))]
+    group_rule = QUARTER_GROUP if months == 3 else ANNUAL_GROUP if months == 12 else re.compile(rf"{months} Months Ended", re.I)
+    cols = [i for i, d in enumerate(dates) if d and abs((d - period_end).days) <= 3 and (not groups[i] or group_rule.search(groups[i]))]
     return rows, cols, scale
 
 
@@ -442,13 +465,14 @@ for r in quarterly:
     seen_keys.add(key)
 tkeys = [(r["cik"], r["metric"], r["fiscal_year_end"], r["fiscal_quarter"]) for r in ttm]
 if len(set(tkeys)) != len(tkeys): bad("completeness: a TTM key is published twice")
-slots, slot_ends, slot_dated = {}, {}, {}
+slots, slot_ends, slot_dated, group_ends = {}, {}, {}, {}
 for r in quarterly:
     if not r["fiscal_year_end"]: continue
     slots.setdefault(r["cik"], {}).setdefault(r["metric"], set()).add((r["fiscal_year_end"], r["fiscal_quarter"]))
     slot_dated.setdefault((r["cik"], r["fiscal_year_end"], r["fiscal_quarter"]), False)
     if r["period_end"]:
         slot_ends.setdefault(r["cik"], set()).add(day(r["period_end"]))
+        group_ends.setdefault((r["cik"], "flow" if r["metric"] in FLOW else "balance-sheet" if r["metric"] in INSTANT else "other"), set()).add(day(r["period_end"]))
         slot_dated[(r["cik"], r["fiscal_year_end"], r["fiscal_quarter"])] = True
 undated = {}                                     # fiscal slots the calendar could not date (published as Q_MISSING / NOT_REPORTED without a period end)
 for (cik, fye, fq), dated in slot_dated.items():
@@ -457,6 +481,7 @@ uncorroborated = {}                              # FY_UNCORROBORATED:<date> flag
 for c in rows(OUT / "calendar.csv"):
     for f in (c.get("flags") or "").split(";"):
         if f.startswith("FY_UNCORROBORATED:") and day(f.split(":", 1)[1]): uncorroborated.setdefault(c["cik"], []).append(day(f.split(":", 1)[1]))
+used_flags = {}
 HISTORIC_DAYS = 365                              # an undated slot may stand for an OLD filing's period (an honest, labelled gap); a recent filing must have a dated slot
 ttm_slots = {}
 for r in ttm: ttm_slots.setdefault((r["cik"], r["metric"]), set()).add((r["fiscal_year_end"], r["fiscal_quarter"]))
@@ -498,16 +523,22 @@ for cik in sorted(expected_ciks):
             if not old_enough and accn in with_facts: bad(f"completeness: company {cik}: the recent {form} {accn} has no report date, so its quarter cannot be placed")
             continue
         rd = day(report)
-        if any(abs((rd - e).days) <= 7 for e in ends): continue
+        # the flow metrics AND the balance-sheet metrics must each have a dated slot for the filing's period (one group cannot vouch for the other)
+        lacking = [g for g in ("flow", "balance-sheet") if not any(abs((rd - e).days) <= 7 for e in group_ends.get((cik, g), ()))]
+        if not lacking: continue
         if accn not in with_facts: continue                      # no facts at all for it (an SEC-side gap the freshness check reports); nothing to place
+        if len(lacking) == 1 and any(abs((rd - e).days) <= 7 for e in ends):
+            bad(f"completeness: company {cik}: the {lacking[0]} metrics have no slot for the period ending {report} of {form} {accn} (rows of one group were dropped)"); continue
         use = next((fye for fye in free_undated if 0 <= (fye - rd).days <= 380), None) if old_enough else None
         if use is not None:
             free_undated.remove(use); continue                    # an old period, published as an undated, labelled gap (used once)
-        if old_enough and rd < min(ends) and any(abs((d - rd).days) <= 400 for d in uncorroborated.get(cik, [])):
-            checked["before_calendar"] = checked.get("before_calendar", 0) + 1; continue     # an old filing of a fiscal year the calendar flagged as uncorroborated
+        flag = next((d for d in uncorroborated.get(cik, []) if -7 <= (d - rd).days <= 372 and used_flags.get((cik, d), 0) < 4), None)
+        if old_enough and rd < min(ends) and flag is not None:   # an old filing INSIDE a fiscal year the calendar flagged as uncorroborated (at most its 4 periods)
+            used_flags[(cik, flag)] = used_flags.get((cik, flag), 0) + 1
+            checked["before_calendar"] = checked.get("before_calendar", 0) + 1; continue
         bad(f"completeness: company {cik}: the {form} {accn} for the period ending {report} has no published fiscal slot (a period disappeared)")
     # cover-page shares: every original periodic filing whose cover states shares outstanding has a cover row
-    cover_accns = {r["accession"] for r in quarterly if r["cik"] == cik and r["metric"] == "shares_outstanding_cover"}
+    cover_accns = {r["accession"] for r in quarterly if r["cik"] == cik and r["metric"] == "shares_outstanding_cover" and r["value"] != ""}   # a NUMERIC cover row (its value is traced in section 7)
     for (concept, unit, accn) in index:
         if concept == "EntityCommonStockSharesOutstanding" and unit == "shares" and accn in filings and accn not in cover_accns:
             bad(f"completeness: company {cik}: the cover of {filings[accn][0]} {accn} states shares outstanding, but no cover row is published")

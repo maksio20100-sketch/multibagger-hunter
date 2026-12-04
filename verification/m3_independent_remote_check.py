@@ -16,7 +16,9 @@ M3 differences (corrected 2026-12-04 after the Codex review found that this scri
   * DATA INTEGRITY vs RUN HEALTH: problems (exit 1) are about what is published; a missing FINISHED heartbeat of a publisher that STARTED, a stale watchdog or a heartbeat
     that names an older pointer are WARNINGS (exit 0): a run that failed after its atomic verified push is not a reason to restore.
   * a RESTORE record must restore an earlier version (same checkpoint and fingerprints), replace the version immediately before it, carry a reason, and be added by the
-    pipeline identity's restore commit ("verified vN restores vK by restore-...").
+    pipeline identity's restore commit ("verified vN restores vK by restore-..."); a restore of a restore is followed down to the publishing run.
+  * (cycle 2) runs are keyed by (run id, attempt): the run list has one entry per attempt, so a re-run that changes nothing does not hide the attempt that published;
+    a first publication cancelled after its verified push (no success heartbeat yet, lease left held) is sound with WARNINGS.
   * KNOWN_COMMITS / FIRST_PUBLISHED (environment) override the pre-publication commits that must survive (for rehearsals on a stand-in remote; defaults: the real ones).
 
 Usage: python -I independent_remote_check.py <data-branch clone> <status-branch clone> <main clone> <github_runs.json> [<now_utc e.g. 2026-12-01T16:00:00Z>]
@@ -57,6 +59,8 @@ T = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def bad(msg): problems.append(msg)
+warnings = []
+def warn(msg): warnings.append(msg)
 def note(msg): notes.append(msg)
 def sha(b): return hashlib.sha256(b).hexdigest()
 def ts(s): return datetime.strptime(s, T).replace(tzinfo=timezone.utc)
@@ -99,7 +103,8 @@ for prev, cur in zip(leases, leases[1:]):
         if cur["takeover_of"] != prev["version"]: bad(f"B: lease {cur['version']} replaced a held lease of {prev['holder']} without a recorded takeover")
         if ts(cur["acquired_utc"]) < ts(prev["expires_utc"]): bad(f"B: lease {cur['version']} was taken over while {prev['version']} was still live")
     if prev["state"] == "released" and cur["state"] == "released": bad(f"B: two releases in a row at {cur['version']}")
-if leases[-1]["state"] != "released": bad(f"B: the last lease (version {leases[-1]['version']}) is {leases[-1]['state']}, not released")
+if leases[-1]["state"] != "released":      # a cancelled run leaves its lease held: run health (it expires and is taken over), not a fault of what is published
+    warn(f"B: the last lease (version {leases[-1]['version']}, {leases[-1]['holder']}) is {leases[-1]['state']}, not released (a cancelled or crashed run; it expires at {leases[-1].get('expires_utc')})")
 note(f"B: {len(leases)} lease versions, holders {sorted({l['holder'] for l in leases})}, last state {leases[-1]['state']}")
 
 # ---- C. evidence ---------------------------------------------------------------------------------------------------------------------------------------
@@ -237,20 +242,19 @@ note(f"G: {len(txn_ids)} journal transactions, all committed, none open")
 
 # ---- H. status branch ------------------------------------------------------------------------------------------------------------------------------------
 # Data integrity (A-G) and run health (H) are reported apart: a heartbeat that is missing after a sound atomic publication is a WARNING, never a reason to restore.
-warnings = []
-def warn(msg): warnings.append(msg)
 beat = jl(STATUS / "heartbeat.json")
 hist = [json.loads(l) for l in (STATUS / "history.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
 allowed = {"run_id", "event", "outcome", "polled", "captured", "polls_failed", "requests", "gate_passed", "gate_reasons", "code_commit", "mode", "verified_version", "lease_version",
            "detail", "utc", "ledger", "github_run_id", "github_run_attempt"}
-for e in hist + [beat["last_beat"], beat["last_success"]]:
+for e in hist + [x for x in (beat.get("last_beat"), beat.get("last_success")) if x]:
     extra = set(e) - allowed
     if extra: bad(f"H: heartbeat fields outside the allow-list: {sorted(extra)}")
     if (e.get("ledger") or "m2") != EXPECT: bad(f"H: a heartbeat of ledger {e.get('ledger') or 'm2 (no field)'} on the status branch of ledger {EXPECT}")
 slog = [l.split("\x1f") for l in git(STATUS, "log", "--format=%H%x1f%P%x1f%an%x1f%s", "HEAD").strip().splitlines()]
 if any(len(l[1].split()) > 1 for l in slog) or any(l[2] != "multibagger-pipeline" for l in slog): bad("H: the status branch has a merge or a commit by someone else")
 runs = jl(RUNS)
-by_id = {str(r["id"]): r for r in runs}
+# one entry per run ATTEMPT (a re-run keeps the run id and increments the attempt): gh api repos/<o>/<r>/actions/runs/<id>/attempts/<n> and .../attempts/<n>/jobs
+by_id = {(str(r["id"]), str(r.get("run_attempt") or 1)): r for r in runs}
 
 
 def publish_job(r):
@@ -259,30 +263,37 @@ def publish_job(r):
 
 # A RESTORE (docs/M3_CUTOVER.md section 4): a verified record that puts an EARLIER version back. It must restore an earlier version with the same checkpoint and
 # fingerprints, replace the version immediately before it, carry a reason, and be added by the pipeline identity's restore commit.
-origin = v
-if v["details"].get("restored_from_version"):
-    origin = next((x for x in verified if x["version"] == v["details"]["restored_from_version"]), None)
-    added = git(DATA, "log", "--diff-filter=A", "--format=%an|%s", "--", f"pipeline/verified/{v['version']:06d}.json").strip()
+origin, current = v, v
+if v["details"].get("restored_from_version") and publication.get("restored_from_version") != v["details"]["restored_from_version"]:
+    bad("H: PUBLICATION.json does not name the version the verified record restores")
+while current["details"].get("restored_from_version"):       # a restore may restore an earlier restore: follow strictly decreasing versions to the publishing run
+    target = next((x for x in verified if x["version"] == current["details"]["restored_from_version"]), None)
+    added = git(DATA, "log", "--diff-filter=A", "--format=%an|%s", "--", f"pipeline/verified/{current['version']:06d}.json").strip()
     who, subject = added.split("|", 1) if added else ("", "")
-    if origin is None or origin["version"] >= v["version"] or origin["checkpoint_version"] != v["checkpoint_version"] \
-            or (origin["details"].get("dataset") or {}) != (v["details"].get("dataset") or {}) or v["details"].get("replaced_version") != v["version"] - 1 \
-            or not v["details"].get("reason") or not str(v["run_id"]).startswith("restore-") or publication.get("restored_from_version") != v["details"]["restored_from_version"] \
-            or who != "multibagger-pipeline" or not subject.startswith(f"verified v{v['version']} restores v{v['details']['restored_from_version']} by {v['run_id']}"):
-        bad("H: the restore record does not match the verified version it claims to restore, the version it replaces, or its restore commit")
-        origin = origin or v
-    note(f"H: verified v{v['version']} RESTORES v{origin['version']} (replacing v{v['details'].get('replaced_version')}): {v['details'].get('reason')}")
-last = beat["last_success"]
-allowed_versions = {v["version"]} | ({v["details"].get("replaced_version")} if origin is not v else set())   # heartbeats written before a restore name the replaced version
-if last.get("verified_version") not in allowed_versions: warn(f"H: the last success heartbeat says verified version {last.get('verified_version')} but the pointer is {v['version']}")
-if not last["gate_passed"] or last["outcome"] not in ("NO_CHANGE_OK", "CHANGES_CAPTURED") or last["polls_failed"]: bad("H: the last success heartbeat does not describe a clean gated run")
+    if target is None or target["version"] >= current["version"] or target["checkpoint_version"] != current["checkpoint_version"] \
+            or (target["details"].get("dataset") or {}) != (current["details"].get("dataset") or {}) or current["details"].get("replaced_version") != current["version"] - 1 \
+            or not current["details"].get("reason") or not str(current["run_id"]).startswith("restore-") \
+            or who != "multibagger-pipeline" or not subject.startswith(f"verified v{current['version']} restores v{current['details']['restored_from_version']} by {current['run_id']}"):
+        bad(f"H: the restore record v{current['version']} does not match the version it restores, the version it replaces, or its restore commit")
+        break
+    note(f"H: verified v{current['version']} RESTORES v{target['version']} (replacing v{current['details'].get('replaced_version')}): {current['details'].get('reason')}")
+    current = target
+origin = current
+last = beat.get("last_success")
+if last is None:                                  # e.g. the FIRST publication was cancelled right after its atomic verified push
+    warn("H: no successful run is recorded on the status branch yet")
+    last = {"run_id": "?", "utc": beat.get("last_beat", {}).get("utc", NOW.strftime(T)), "verified_version": None, "gate_passed": True, "outcome": "NO_CHANGE_OK", "polls_failed": 0}
+else:
+    allowed_versions = {v["version"]} | ({v["details"].get("replaced_version")} if origin is not v else set())   # heartbeats written before a restore name the replaced version
+    if last.get("verified_version") not in allowed_versions: warn(f"H: the last success heartbeat says verified version {last.get('verified_version')} but the pointer is {v['version']}")
+    if not last["gate_passed"] or last["outcome"] not in ("NO_CHANGE_OK", "CHANGES_CAPTURED") or last["polls_failed"]: bad("H: the last success heartbeat does not describe a clean gated run")
 
 if EXPECT == "m3":
     # BINDING BY IDENTITY: every M3 heartbeat and the verified record name the GitHub run (id, attempt); nothing is matched by time alone.
     def check_run(gid, attempt, code, label, at=None):
-        r = by_id.get(str(gid))
-        if r is None: bad(f"H: {label} names GitHub run {gid}, which is not in the run list"); return None
+        r = by_id.get((str(gid), str(attempt or 1)))
+        if r is None: bad(f"H: {label} names GitHub run {gid} attempt {attempt or 1}, which is not in the run list"); return None
         if r["name"] != "M2 pipeline" or f"ledger {EXPECT}" not in r.get("display_title", ""): bad(f"H: {label}: GitHub run {gid} is not an M2-pipeline run of ledger {EXPECT} ({r.get('display_title')!r})")
-        if attempt and str(r.get("run_attempt", "1")) != str(attempt): bad(f"H: {label}: GitHub run {gid} attempt {r.get('run_attempt')} != {attempt}")
         if r["head_branch"] != "main" or not r["head_sha"].startswith(str(code)[:7]): bad(f"H: {label}: GitHub run {gid} ran {r['head_sha'][:7]} on {r['head_branch']}, not {code} on main")
         j = publish_job(r)
         if j is None: bad(f"H: {label}: GitHub run {gid} has no publish job"); return r
@@ -293,13 +304,14 @@ if EXPECT == "m3":
         if e["event"] not in ("STARTED", "FINISHED", "FAILED"): continue
         if not e.get("github_run_id"): bad(f"H: the {e['event']} heartbeat of run {e['run_id']} names no GitHub run"); continue
         r = check_run(e["github_run_id"], e.get("github_run_attempt"), e["code_commit"], f"the {e['event']} heartbeat of {e['run_id']}", e["utc"])
-        prior = bound.setdefault(str(e["github_run_id"]), e["run_id"])
-        if prior != e["run_id"]: bad(f"H: GitHub run {e['github_run_id']} is claimed by two pipeline runs ({prior}, {e['run_id']})")
+        key = (str(e["github_run_id"]), str(e.get("github_run_attempt") or 1))
+        prior = bound.setdefault(key, e["run_id"])
+        if prior != e["run_id"]: bad(f"H: GitHub run {key[0]} attempt {key[1]} is claimed by two pipeline runs ({prior}, {e['run_id']})")
         if r is not None and e["event"] == "FINISHED" and e.get("gate_passed") and (publish_job(r) or {}).get("conclusion") != "success": bad(f"H: run {e['run_id']} reported success but its GitHub job did not succeed")
     for r in runs:                                      # the other direction: every successful M3 publish job left heartbeats here
         j = publish_job(r)
-        if r["name"] == "M2 pipeline" and f"ledger {EXPECT}" in r.get("display_title", "") and j and j.get("conclusion") == "success" and str(r["id"]) not in bound:
-            bad(f"H: GitHub run {r['id']} published ledger {EXPECT} successfully but left no heartbeat on its status branch")
+        if r["name"] == "M2 pipeline" and f"ledger {EXPECT}" in r.get("display_title", "") and j and j.get("conclusion") == "success" and (str(r["id"]), str(r.get("run_attempt") or 1)) not in bound:
+            bad(f"H: GitHub run {r['id']} attempt {r.get('run_attempt') or 1} published ledger {EXPECT} successfully but left no heartbeat on its status branch")
     pub_id = origin["details"].get("github_run_id")
     pub_run = check_run(pub_id, origin["details"].get("github_run_attempt"), origin["details"]["code_commit"], f"verified v{origin['version']}") if pub_id else None
     if not pub_id: bad(f"I: verified v{origin['version']} names no GitHub run")

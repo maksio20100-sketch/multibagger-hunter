@@ -28,9 +28,11 @@ def build(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("m3check")
     cloud = Cloud(tmp)
     with_quarters(cloud)
-    for cik in cloud.env.ciks:                                       # balance-sheet values (instants), so instant rows are published and traced too
+    for cik in cloud.env.ciks:                                       # balance-sheet values (instants) and cover-page shares, so those rows are published and traced too
         for slot, end, filed in ((1, "2026-03-31", "2026-05-05"), (2, "2026-06-30", "2026-08-05"), (3, "2026-09-30", "2026-11-05")):
             cloud.env.world.add_fact(cik, f"Q{slot}-{cik}", "Assets", 5000.0 + 10 * slot + cik % 7, start=None, end=end, form="10-Q", filed=filed)
+            cloud.env.world.add_fact(cik, f"Q{slot}-{cik}", "EntityCommonStockSharesOutstanding", 1000.0 + slot, start=None, end=filed, form="10-Q", filed=filed,
+                                     taxonomy="dei", unit="shares")
     kept = {}
 
     def keep(ctx, dataset_dir):
@@ -280,3 +282,94 @@ def test_regression_a_statement_value_is_read_from_its_row_and_period_column_not
     assert ns["column_values"](page, "Total revenues", date(2025, 9, 30), 3)[0] == [190000.0]                 # the comparative year too
     assert ns["column_values"](page, "Total revenue", date(2026, 9, 30), 3)[0] == []                          # another label is not this row
     assert ns["number"]("(1,234)") == -1234.0 and ns["number"]("1234") == 1234.0                               # with or without thousands separators
+
+
+# ---- Codex review cycle 2 (2026-12-04) -------------------------------------------------------------------------------------------------------------------
+def test_regression_a_code_is_only_valid_for_its_kind_of_metric(build, tmp_path):
+    """Codex: DERIVED/DEBT_R1 was accepted on a cash-flow row, whose number then went unchecked."""
+    code, problems = check(build, tmp_path, mutate_row(lambda r: r["code"] == "Q_REPORTED", lambda r: r.update(source="DERIVED", code="DEBT_R1", value="9876543210123")))
+    assert code == 1 and any("is not a valid code for the flow metric" in p for p in problems)
+
+
+def test_regression_the_balance_sheet_rows_of_a_period_cannot_be_dropped_behind_the_flow_rows(build, tmp_path):
+    def plant(out, _):
+        q = rows(out / "quarterly.csv")
+        victim = next((r["cik"], r["fiscal_year_end"], r["fiscal_quarter"]) for r in q if r["metric"] == "total_assets" and r["value"])
+        q = [r for r in q if not ((r["cik"], r["fiscal_year_end"], r["fiscal_quarter"]) == victim and r["metric"] in ("cash", "debt", "equity", "liabilities_and_equity", "total_assets", "total_liabilities"))]
+        write(out / "quarterly.csv", q)
+        m = json.loads((out / "MANIFEST.json").read_text())
+        m["quarterly_rows"] = len(q)
+        (out / "MANIFEST.json").write_text(json.dumps(m))
+        rehash(out)
+    code, problems = check(build, tmp_path, plant)
+    assert code == 1 and any("balance-sheet metrics have no slot" in p for p in problems)
+
+
+def test_regression_a_cover_row_must_carry_the_shares_its_filing_states(build, tmp_path):
+    code, problems = check(build, tmp_path, mutate_row(lambda r: r["metric"] == "shares_outstanding_cover" and r["value"], lambda r: r.update(value="", code="NOT_REPORTED", source="")))
+    assert code == 1 and any("states shares outstanding, but no cover row" in p for p in problems)
+
+
+def test_regression_a_statement_quarter_headed_in_weeks_is_read(tmp_path):
+    """Codex: the builder accepts '13 Weeks Ended' quarters; the checker only read '3 Months', so such a filing would have blocked every publication."""
+    from datetime import date
+    from test_statement_check import r_page_groups
+    page = r_page_groups([("us-gaap_Revenues", "Total revenues", ["203,000", "190,000", "800,000", "760,000"])],
+                         [("13 Weeks Ended", ["Sep. 28, 2026", "Sep. 29, 2025"]), ("39 Weeks Ended", ["Sep. 28, 2026", "Sep. 29, 2025"])]).decode()
+    ns = statement_reader()
+    assert ns["column_values"](page, "Total revenues", date(2026, 9, 28), 3)[0] == [203000.0]
+
+
+def add_captures(work, out, cik10, transforms):
+    """Later captures of one company's Company Facts: each transform makes the next document from the CURRENT seed document (identity = the same bytes again).
+    The as-of moment moves just after them; the ledger fingerprint in the manifest is recomputed (sources.csv is part of it)."""
+    import gzip
+    led, ev = work / "ledger", work / "evidence"
+    src = rows(led / "sources.csv")
+    base = next(s for s in reversed(src) if s["cik"] == cik10 and s["kind"] == "companyfacts")
+    raw = gzip.decompress((ev / "blobs" / f"{base['sha256']}.gz").read_bytes())
+    for n, transform in enumerate(transforms, 1):
+        body = transform(raw)
+        sha_ = hashlib.sha256(body).hexdigest()
+        (ev / "blobs" / f"{sha_}.gz").write_bytes(gzip.compress(body))
+        snap = f"20261202T0{n}0000Z"
+        src.append(dict(base, snapshot_id=snap, sha256=sha_, retrieved_utc=f"2026-12-02T0{n}:00:00Z"))
+    write(led / "sources.csv", src)
+    m = json.loads((out / "MANIFEST.json").read_text())
+    m["as_of_utc"] = "2026-12-02T09:00:00Z"
+    parts = []
+    paths = sorted(p for sub in ("facts", "filings") for p in (led / sub).glob("*.csv")) + [led / n for n in ("events.csv", "captures.csv", "snapshots.csv", "sources.csv")]
+    for p in paths: parts.append(f"{p.relative_to(led)}:{hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else ''}")
+    m["inputs"]["ledger_tree_sha256"] = hashlib.sha256("\n".join(parts).encode()).hexdigest()
+    (out / "MANIFEST.json").write_text(json.dumps(m))
+
+
+def changed(concept, accn_prefix, new=None, drop=False):
+    def transform(raw):
+        doc = json.loads(raw)
+        for tax in doc["facts"].values():
+            node = tax.get(concept)
+            if not node: continue
+            for unit, entries in node["units"].items():
+                node["units"][unit] = [dict(e, val=new) if (e["accn"].startswith(accn_prefix) and new is not None) else e for e in entries
+                                       if not (drop and e["accn"].startswith(accn_prefix))]
+        return json.dumps(doc).encode()
+    return transform
+
+
+def test_regression_a_value_that_changes_and_changes_back_is_verified_against_the_active_value(build, tmp_path):
+    """Codex: identical documents were collapsed before replay, so A -> B -> A was checked against B and the correct, active A was rejected."""
+    def plant(out, work):
+        cik10 = rows(out / "quarterly.csv")[0]["cik"]
+        add_captures(work, out, cik10, [changed("Revenues", "Q2-", new=777.0), lambda raw: raw])     # B, then A again (byte-identical to the seed)
+    code, problems = check(build, tmp_path, plant)
+    assert code == 0 and problems == [], problems[:5]
+
+
+def test_regression_a_withdrawn_fact_is_not_accepted(build, tmp_path):
+    """Codex: a fact missing from the newest complete Company Facts document stayed eligible."""
+    def plant(out, work):
+        cik10 = rows(out / "quarterly.csv")[0]["cik"]
+        add_captures(work, out, cik10, [changed("Assets", "Q1-", drop=True)])
+    code, problems = check(build, tmp_path, plant)
+    assert code == 1 and any("no raw instant fact" in p for p in problems)
