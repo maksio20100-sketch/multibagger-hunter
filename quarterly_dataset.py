@@ -33,7 +33,7 @@ RELIABILITY_COLUMNS = ["cik", "ticker", "table", "metric", "fiscal_year_end", "f
 VALUE_WITHHELD_CONFLICT = "VALUE_WITHHELD_CONFLICT"            # the value is EMPTY because the figures it rests on contradict each other (Q_CONFLICT, TTM_CONFLICT)
 VALUE_KEPT_CHECK_DISAGREES = "VALUE_KEPT_CHECK_DISAGREES"      # a reported quarter is published as filed, but the year-to-date difference disagrees (INDEPENDENT_DISAGREE)
 VALUE_KEPT_STATEMENT_DISAGREES = "VALUE_KEPT_STATEMENT_DISAGREES"  # published, but the filing's own income statement disagrees
-VALUE_KEPT_WINDOW_CONFLICT = "VALUE_KEPT_WINDOW_CONFLICT"      # a TTM is published, but a quarter inside its window carries one of the conflicts above (bases may be mixed)
+VALUE_KEPT_WINDOW_CONFLICT = "VALUE_KEPT_WINDOW_CONFLICT"      # a TTM from cumulative figures is published, but its window holds a Q_CONFLICT quarter or one whose independent check failed at ANY vintage (INDEPENDENT_DISAGREE, INDEPENDENT_DISAGREE_AT_ORIGINAL_VINTAGE): flag QUARTER_CHECK_ISSUE_IN_WINDOW (bases may be mixed)
 CALENDAR_COLUMNS = ["cik", "ticker", "fiscal_year_start", "fiscal_year_end", "closed", "q1_end", "q2_end", "q3_end", "flags"]
 FRESHNESS_COLUMNS = ["cik", "ticker", "as_of_utc", "status", "issues", "info", "last_filing_accepted_utc", "last_filing_age_days", "expected_next_period_end",
                      "statutory_outer_deadline", "unclassified_facts"]
@@ -50,8 +50,9 @@ Written by the pipeline (`quarterly_dataset.build_quarterly_dataset`) with every
 * `check` says how a value was cross-checked and whether the check was INDEPENDENT; a check that is only the same arithmetic says `NOT_INDEPENDENT` and is not verification.
 * `currentness` is CURRENT only if the company has no freshness issue (overdue filing, stale filings, deregistration, missing facts, unsettled revenue); `freshness.csv` says why not.
 * `unreliable_inputs.csv` is the MACHINE-READABLE list of values a consumer must not trust blindly: one row per quarterly or TTM row that is withheld because the figures it rests on
-  contradict each other (`VALUE_WITHHELD_CONFLICT`), published as filed but contradicted by a cross-check (`VALUE_KEPT_CHECK_DISAGREES`, `VALUE_KEPT_STATEMENT_DISAGREES`), or a TTM whose window contains
-  such a quarter (`VALUE_KEPT_WINDOW_CONFLICT`; the bases of its inputs may differ, for example after a restatement). Later milestones (M4 extended fields, M5 rule engine) must exclude or down-weight these rows by key
+  contradict each other (`VALUE_WITHHELD_CONFLICT`), published as filed but contradicted by a cross-check (`VALUE_KEPT_CHECK_DISAGREES`, `VALUE_KEPT_STATEMENT_DISAGREES`), or a TTM from cumulative
+  figures whose window holds a quarter withheld for a conflict or whose independent check failed, at the current or the original vintage (`VALUE_KEPT_WINDOW_CONFLICT`, flag
+  `QUARTER_CHECK_ISSUE_IN_WINDOW`; the bases of its inputs may differ, for example after a restatement). Later milestones (M4 extended fields, M5 rule engine) must exclude or down-weight these rows by key
   (`cik`, `table`, `metric`, `period_end`); a row that is not listed has no known conflict, which is not a proof of correctness. The file is derived from `quarterly.csv` and `ttm.csv` by fixed rules and the
   independent checker re-derives it.
 * `calendar.csv` is each company's fiscal calendar as built from its own filings; periods are never identified by duration alone.

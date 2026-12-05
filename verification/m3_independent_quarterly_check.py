@@ -24,6 +24,9 @@ named by SHA-256 in the ledger's sources.csv), then recomputes it with its own a
      the stored statement page (by SHA-256) is in the evidence and shows the number (or every added segment number); the filing was accepted by the as-of moment.
   9. TTM AGREEMENT: a TTM value labelled TTM_CHECK_INDEPENDENT_AGREE equals the sum of the four published, directly reported quarters of its window (within the rounding of
      the quarters and of the TTM's own traced inputs).
+ 10. UNRELIABLE INPUTS: unreliable_inputs.csv is re-derived from the published rows by the written rules (nothing missing, nothing extra). A TTM from cumulative figures
+     (TTM_FY_PLUS_YTD_DELTA) is unreliable when a quarter of its window is Q_CONFLICT or failed its independent check at any vintage (INDEPENDENT_DISAGREE...,
+     CHECK_DISAGREES); this is re-derived from the window's published quarters, and the TTM row's flag QUARTER_CHECK_ISSUE_IN_WINDOW must say exactly that.
 Exit code 1 if anything fails.
 """
 import csv, gzip, hashlib, html, json, re, sys
@@ -581,10 +584,39 @@ for r in quarterly:
     if r["code"] == "Q_CONFLICT": expected.add((r["cik"], "quarterly", r["metric"], r["period_end"], "VALUE_WITHHELD_CONFLICT"))
     elif r["check"].startswith("INDEPENDENT_DISAGREE"): expected.add((r["cik"], "quarterly", r["metric"], r["period_end"], "VALUE_KEPT_CHECK_DISAGREES"))
     elif "STATEMENT_DISAGREES" in flags: expected.add((r["cik"], "quarterly", r["metric"], r["period_end"], "VALUE_KEPT_STATEMENT_DISAGREES"))
+# A TTM built from cumulative figures (FY + YTD - YTD) whose four-quarter window holds a quarter whose figures contradict each other is unreliable: a quarter withheld for
+# a conflict (Q_CONFLICT) or kept although its independent check failed, at ANY vintage (every check starting INDEPENDENT_DISAGREE; the CHECK_DISAGREES flag that comes with
+# it stays on the row when the filing's statement later agrees, which happens after the TTM is built). Re-derived here from the published quarters, NOT read from the TTM's
+# own flag: the builder once missed INDEPENDENT_DISAGREE_AT_ORIGINAL_VINTAGE (Codex MVP review 2026-12-04), and a checker that trusted the flag could not see it.
+fyes = {}
+for (cik, metric, fye, _) in by_key: fyes.setdefault((cik, metric), set()).add(fye)
+fyes = {k: sorted(v) for k, v in fyes.items()}
+
+
+def window_conflict(q):
+    return q["code"] == "Q_CONFLICT" or q["check"].startswith("INDEPENDENT_DISAGREE") or any(f.startswith("CHECK_DISAGREES") for f in q["flags"].split(";"))
+
+
+def window_issue(r):
+    """The window of a TTM to fiscal quarter q of year t: quarters 1..q of t and q+1..4 of the fiscal year before (the previous published fiscal year end)."""
+    fye, slot, ends = r["fiscal_year_end"], int(r["fiscal_quarter"]), fyes.get((r["cik"], r["metric"]), [])
+    keys = [(fye, str(k)) for k in range(1, slot + 1)]
+    if slot < 4 and fye in ends and ends.index(fye) > 0:
+        keys += [(ends[ends.index(fye) - 1], str(k)) for k in range(slot + 1, 5)]
+    return any(q is not None and window_conflict(q) for q in (by_key.get((r["cik"], r["metric"], a, b)) for a, b in keys))
+
+
 for r in ttm:
     flags = r["flags"].split(";") if r["flags"] else []
+    label = f"{r['ticker']} TTM {r['metric']} {r['fiscal_year_end']} Q{r['fiscal_quarter']}"
+    if r["code"] == "TTM_FY_PLUS_YTD_DELTA" and r["ttm_value"] != "" and not r["fiscal_quarter"].isdigit():
+        bad(f"{label}: a TTM from cumulative figures without a fiscal quarter, so its window cannot be checked"); continue
+    issue = r["code"] == "TTM_FY_PLUS_YTD_DELTA" and r["ttm_value"] != "" and window_issue(r)
+    if issue != ("QUARTER_CHECK_ISSUE_IN_WINDOW" in flags):
+        bad(f"{label}: " + ("its window holds a quarter with a conflict or a failed independent check, but the flag QUARTER_CHECK_ISSUE_IN_WINDOW is missing" if issue else
+                            "flagged QUARTER_CHECK_ISSUE_IN_WINDOW, but it is not a published TTM from cumulative figures whose window holds such a quarter"))
     if r["code"] == "TTM_CONFLICT": expected.add((r["cik"], "ttm", r["metric"], r["period_end"], "VALUE_WITHHELD_CONFLICT"))
-    elif r["ttm_value"] != "" and "QUARTER_CHECK_ISSUE_IN_WINDOW" in flags: expected.add((r["cik"], "ttm", r["metric"], r["period_end"], "VALUE_KEPT_WINDOW_CONFLICT"))
+    elif issue: expected.add((r["cik"], "ttm", r["metric"], r["period_end"], "VALUE_KEPT_WINDOW_CONFLICT"))
 listed_rows = rows(OUT / "unreliable_inputs.csv")
 listed = {(r["cik"], r["table"], r["metric"], r["period_end"], r["reliability"]) for r in listed_rows}
 if len(listed) != len(listed_rows): bad("unreliable_inputs.csv: duplicate rows")

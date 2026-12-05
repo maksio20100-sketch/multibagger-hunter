@@ -22,12 +22,12 @@ ROOT = Path(__file__).resolve().parent.parent
 CHECKER = ROOT / "verification" / "m3_independent_quarterly_check.py"
 
 
-@pytest.fixture(scope="module")
-def build(tmp_path_factory):
+def gated_build(tmp, extra=None):
     """One gated M3 run; the verifier hook keeps a copy of exactly what the checker would see (ledger, evidence, quarterly dataset)."""
-    tmp = tmp_path_factory.mktemp("m3check")
     cloud = Cloud(tmp)
     with_quarters(cloud)
+    if extra:
+        extra(cloud)
     for cik in cloud.env.ciks:                                       # balance-sheet values (instants) and cover-page shares, so those rows are published and traced too
         for slot, end, filed in ((1, "2026-03-31", "2026-05-05"), (2, "2026-06-30", "2026-08-05"), (3, "2026-09-30", "2026-11-05")):
             cloud.env.world.add_fact(cik, f"Q{slot}-{cik}", "Assets", 5000.0 + 10 * slot + cik % 7, start=None, end=end, form="10-Q", filed=filed)
@@ -42,6 +42,24 @@ def build(tmp_path_factory):
     r = cloud.run(quarterly_policy_path=cloud.qpolicy, scope=m3_metrics.M3, dataset_verifier=keep)
     assert r.gate_passed, r.gate_reasons
     return tmp / "kept"
+
+
+@pytest.fixture(scope="module")
+def build(tmp_path_factory):
+    return gated_build(tmp_path_factory.mktemp("m3check"))
+
+
+def prior_year_quarters(cloud):
+    """the three 10-Qs of the year before the open year, so a TTM from cumulative figures (FY 2025 + Q1 2026 - Q1 2025) is published"""
+    for cik in cloud.env.ciks:
+        for slot, (start, end, filed) in enumerate((("2025-01-01", "2025-03-31", "2025-05-05"), ("2025-04-01", "2025-06-30", "2025-08-05"),
+                                                    ("2025-07-01", "2025-09-30", "2025-11-05")), 1):
+            cloud.env.world.add_filing(cik, f"Q{slot}-2025-{cik}", form="10-Q", filed=filed, report=end, accepted=f"{filed}T12:00:00.000Z", facts=[(180 + slot, start, end)])
+
+
+@pytest.fixture(scope="module")
+def build_ttm(tmp_path_factory):
+    return gated_build(tmp_path_factory.mktemp("m3check_ttm"), prior_year_quarters)
 
 
 def check(kept, tmp_path, plant=None):
@@ -397,3 +415,73 @@ def test_regression_statement_scales_are_read_like_the_builder_reads_them():
     for title, scale in (("STATEMENTS - USD ($) $ in Billions", 1e9), ("STATEMENTS - USD ($) shares in Millions, $ in thousands", 1e3), ("STATEMENTS - USD ($)", 1.0)):
         page = r_page_groups([("us-gaap_Revenues", "Total revenues", ["2", "1"])], [("13 Weeks Ended", ["Sep. 28, 2026", "Sep. 29, 2025"])], title=title).decode()
         assert ns["column_values"](page, "Total revenues", date(2026, 9, 28), 3) == ([2.0], scale), title
+
+
+# ---- Codex MVP review (2026-12-04): the TTM window rule is re-derived from the window's quarters, not read from the TTM row's own flag -----------------------
+def plant_window_quarter(check, flag_ttms, extra_flag=False):
+    """Give the newest quarter inside a TTM window a failed independent check (or a later statement agreement over one: the CHECK_DISAGREES flag stays), list the
+    quarter the way the builder does, and flag and list the TTMs from cumulative figures over it only if flag_ttms (the unfixed builder did not for a check that failed
+    at the original vintage). extra_flag instead flags and lists a TTM whose window is clean."""
+    def plant(out, _):
+        q, t, u = rows(out / "quarterly.csv"), rows(out / "ttm.csv"), rows(out / "unreliable_inputs.csv")
+        columns = next(csv.reader(open(out / "unreliable_inputs.csv", encoding="utf-8")))
+        listing = lambda r, table, reliability, reason, value: {c: {"table": table, "reliability": reliability, "reason": reason, "value": value}.get(c, r.get(c, "")) for c in columns}  # noqa: E731
+        published = [r for r in t if r["code"] == "TTM_FY_PLUS_YTD_DELTA" and r["ttm_value"]]
+        assert published and not any("QUARTER_CHECK_ISSUE_IN_WINDOW" in r["flags"] for r in published)        # the fixture's windows are clean to start with
+        target = max(published, key=lambda r: (r["fiscal_year_end"], r["fiscal_quarter"]))
+        if extra_flag:
+            target["flags"] = ";".join([f for f in target["flags"].split(";") if f] + ["QUARTER_CHECK_ISSUE_IN_WINDOW"])
+            u.append(listing(target, "ttm", "VALUE_KEPT_WINDOW_CONFLICT", "QUARTER_CHECK_ISSUE_IN_WINDOW", target["ttm_value"]))
+        else:
+            key = (target["cik"], target["metric"])
+            quarter = next(r for r in q if (r["cik"], r["metric"], r["fiscal_year_end"], r["fiscal_quarter"]) == key + (target["fiscal_year_end"], target["fiscal_quarter"]))
+            quarter["check"] = check
+            quarter["flags"] = ";".join([f for f in quarter["flags"].split(";") if f] + ["CHECK_DISAGREES"])
+            if check.startswith("INDEPENDENT_DISAGREE"):
+                u.append(listing(quarter, "quarterly", "VALUE_KEPT_CHECK_DISAGREES", check, quarter["value"]))
+            ends = sorted({r["fiscal_year_end"] for r in q if (r["cik"], r["metric"]) == key and r["fiscal_year_end"]})
+            covered = 0
+            for r in published:
+                if (r["cik"], r["metric"]) != key:
+                    continue
+                s, k, prev = int(r["fiscal_quarter"]), int(quarter["fiscal_quarter"]), ends[ends.index(r["fiscal_year_end"]) - 1] if ends.index(r["fiscal_year_end"]) else None
+                if (quarter["fiscal_year_end"] == r["fiscal_year_end"] and k <= s) or (quarter["fiscal_year_end"] == prev and k > s):
+                    covered += 1
+                    if flag_ttms:
+                        r["flags"] = ";".join([f for f in r["flags"].split(";") if f] + ["QUARTER_CHECK_ISSUE_IN_WINDOW"])
+                        u.append(listing(r, "ttm", "VALUE_KEPT_WINDOW_CONFLICT", "QUARTER_CHECK_ISSUE_IN_WINDOW", r["ttm_value"]))
+            assert covered >= 1
+        write(out / "quarterly.csv", q)
+        write(out / "ttm.csv", t)
+        write(out / "unreliable_inputs.csv", sorted(u, key=lambda x: (x["cik"], x["table"], x["metric"], x["period_end"])), columns)
+        rehash(out)
+    return plant
+
+
+def test_the_build_with_the_prior_year_publishes_ttms_from_cumulative_figures_and_passes(build_ttm, tmp_path):
+    t = rows(build_ttm / "quarterly" / "ttm.csv")
+    assert any(r["code"] == "TTM_FY_PLUS_YTD_DELTA" and r["ttm_value"] for r in t)
+    assert check(build_ttm, tmp_path) == (0, [])
+
+
+@pytest.mark.parametrize("quarter_check,flag_ttms,passes", [
+    ("INDEPENDENT_DISAGREE_AT_ORIGINAL_VINTAGE", False, False),    # the unfixed builder: the TTMs over the quarter neither flagged nor listed, and the old checker agreed
+    ("INDEPENDENT_DISAGREE_AT_ORIGINAL_VINTAGE", True, True),
+    ("INDEPENDENT_DISAGREE", False, False),
+    ("INDEPENDENT_DISAGREE", True, True),
+    ("STATEMENT_AGREES", True, True),                              # the filing's statement agreed AFTER the TTMs were built: CHECK_DISAGREES stays, so do the TTM flags
+    ("STATEMENT_AGREES", False, False),
+])
+def test_regression_the_ttm_window_rule_is_rederived_from_the_published_quarters(build_ttm, tmp_path, quarter_check, flag_ttms, passes):
+    code, problems = check(build_ttm, tmp_path, plant_window_quarter(quarter_check, flag_ttms))
+    if passes:
+        assert (code, problems) == (0, []), problems[:5]
+    else:
+        assert code == 1 and any("the flag QUARTER_CHECK_ISSUE_IN_WINDOW is missing" in p for p in problems), problems[:5]
+        assert any("missing the unreliable input" in p and "VALUE_KEPT_WINDOW_CONFLICT" in p for p in problems), problems[:5]
+
+
+def test_regression_a_ttm_flagged_and_listed_without_a_window_issue_fails(build_ttm, tmp_path):
+    code, problems = check(build_ttm, tmp_path, plant_window_quarter("", False, extra_flag=True))
+    assert code == 1 and any("flagged QUARTER_CHECK_ISSUE_IN_WINDOW, but" in p for p in problems), problems[:5]
+    assert any("which the published rows do not make unreliable" in p for p in problems), problems[:5]

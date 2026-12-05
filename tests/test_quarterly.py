@@ -369,6 +369,36 @@ def test_ttm_conflict_when_four_reported_quarters_disagree_with_the_cumulative_f
     assert "QUARTER_CHECK_ISSUE_IN_WINDOW" in ttm(r, "net_income", 2025, 3).flags or ttm(r, "net_income", 2025, 3).code == "TTM_CONFLICT"
 
 
+def test_regression_a_check_that_failed_at_the_original_vintage_flags_every_ttm_window_it_falls_in():
+    """Codex MVP review (2026-12-04; 220 TTM rows of the seed as of 2026-12-01): a TTM from cumulative figures was flagged QUARTER_CHECK_ISSUE_IN_WINDOW only for the exact
+    INDEPENDENT_DISAGREE, so the TTMs over a quarter whose independent check failed at the ORIGINAL vintage were neither flagged nor listed in unreliable_inputs.csv.
+    The values themselves do not change."""
+    co = company()
+    p, y = co.years[1], co.years[2]
+    income_year(co, p, q=(10, 12, 15), fy=55)                                                 # FY2024: Q1-Q3 reported, H1 22, M9 37, FY 55
+    co.q(NI, p, 4, 30 * M)                                                                    # the 10-K's own Q4 (30) disagrees with FY - M9 (55 - 37 = 18)
+    co._filing("10-K", p["end"], p["end"] + timedelta(days=400), accn="10-K-restated")         # FY2024 restated later (55 -> 57): the check runs at the original vintage
+    co.fact(NI, p["start"], p["end"], 57 * M, "10-K-restated", "10-K")
+    co.fact("OtherAssetsNoncurrent", None, p["end"], 7 * M, "10-K-restated", "10-K")
+    co.q(NI, y, 1, 11 * M); co.ytd(NI, y, 2, 24 * M); co.q(NI, y, 3, 16 * M); co.ytd(NI, y, 3, 40 * M); co.fy(NI, y, 60 * M)    # FY2025: Q2 only as H1 - Q1
+    r = build(co)
+    q4 = row(r, "net_income", 2024, 4)
+    assert (q4.value, q4.code, q4.check) == (30 * M, "Q_REPORTED", "INDEPENDENT_DISAGREE_AT_ORIGINAL_VINTAGE") and "CHECK_DISAGREES:MIXED_FILINGS" in q4.flags
+    assert row(r, "net_income", 2025, 2).code == "Q_FROM_YTD"                                  # not four reported quarters: method A is not run, the TTMs keep their values
+    for slot, value in ((2, 55 + 24 - 22), (3, 55 + 40 - 37)):                                 # windows 2024 Q3-Q4 + 2025 Q1-Q2 and 2024 Q4 + 2025 Q1-Q3 hold the failed check
+        t = ttm(r, "net_income", 2025, slot)
+        assert (t.value, t.code, t.check) == (value * M, "TTM_FY_PLUS_YTD_DELTA", "TTM_CHECK_NOT_INDEPENDENT") and "VINTAGE_ORIGINAL" in t.flags
+        assert "QUARTER_CHECK_ISSUE_IN_WINDOW" in t.flags, (slot, t.flags)
+    assert "QUARTER_CHECK_ISSUE_IN_WINDOW" not in ttm(r, "net_income", 2024, 3).flags           # a window without the failed quarter stays unflagged
+
+
+def test_the_window_rule_covers_every_failed_independent_check_and_nothing_else():
+    assert QT.window_conflict("Q_CONFLICT", "Q4_CHECK_INDEPENDENT_CONFLICT")
+    assert QT.window_conflict("Q_REPORTED", "INDEPENDENT_DISAGREE") and QT.window_conflict("Q_REPORTED", "INDEPENDENT_DISAGREE_AT_ORIGINAL_VINTAGE")
+    assert not any(QT.window_conflict(code, check) for code, check in (("Q_REPORTED", ""), ("Q_REPORTED", "INDEPENDENT_AGREE"), ("Q_REPORTED", "INDEPENDENT_AGREE_AT_ORIGINAL_VINTAGE"),
+                                                                        ("Q4_DERIVED", "Q4_CHECK_NOT_INDEPENDENT"), ("Q_MISSING", "")))
+
+
 def test_regression_ttm_agreement_is_claimed_only_for_the_value_and_quarters_actually_published():
     """Codex finding (2026-12-04), seen 610 times in the real seed (e.g. AZZ FY2021 restated for discontinued operations): the four quarters agreed with the ORIGINAL annual
     figure, the row published the RESTATED annual figure, and still said TTM_CHECK_INDEPENDENT_AGREE. The value stays the latest annual figure; the label no longer claims

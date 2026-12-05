@@ -17,6 +17,13 @@ REPORTED, DERIVED = "REPORTED", "DERIVED"
 TIME = "%Y-%m-%dT%H:%M:%SZ"
 
 
+def window_conflict(code: str, check: str) -> bool:
+    """A quarter that makes a TTM built from cumulative figures over its window unreliable (QUARTER_CHECK_ISSUE_IN_WINDOW; docs/M3_METHODOLOGY.md section 5): withheld
+    for a conflict (Q_CONFLICT), or published as filed although its independent check failed, at the current OR the original vintage (every check that starts with
+    INDEPENDENT_DISAGREE)."""
+    return code == "Q_CONFLICT" or check.startswith("INDEPENDENT_DISAGREE")
+
+
 @dataclass
 class Fact:
     """The latest visible version of one (concept, unit, calendar period)."""
@@ -479,7 +486,9 @@ class Builder:
             check = "TTM_CHECK_NOT_INDEPENDENT"
             # method A is independent only when the four discrete quarters are all DIRECTLY reported
             qrows = [quarters.get((year.end, k)) for k in range(slot, 0, -1)] + [quarters.get((prior.end, k)) for k in range(4, slot, -1)]
-            window_issue = ["QUARTER_CHECK_ISSUE_IN_WINDOW"] if any(r is not None and (r.code == "Q_CONFLICT" or r.check == "INDEPENDENT_DISAGREE") for r in qrows) else []
+            # a quarter of the window whose figures contradict each other: a conflict, or a failed independent check at ANY vintage (INDEPENDENT_DISAGREE and
+            # INDEPENDENT_DISAGREE_AT_ORIGINAL_VINTAGE; Codex MVP review 2026-12-04: the original-vintage failures were missed)
+            window_issue = ["QUARTER_CHECK_ISSUE_IN_WINDOW"] if any(r is not None and window_conflict(r.code, r.check) for r in qrows) else []
             vintage_flags: List[str] = []
             if all(r is not None and r.code == "Q_REPORTED" and r.concept == concept for r in qrows):
                 qfacts = [self.fact_at(self.value_fact(metric_name, r.pid, concept)[0], label) for r in qrows]    # the quarters at the SAME vintage as the cumulative figures
