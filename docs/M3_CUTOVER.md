@@ -36,7 +36,22 @@ Steps 1-4 are one-off set-up (about ten minutes). Nothing starts scheduling.
 3. **(Optional, recommended, as already planned in `docs/M2_OPERATIONS.md`) publish the one local commit on the M2 data branch** (`ebfc322`, the M2.5 checker and its recorded result): in GitHub Desktop switch to `data/m2-ledger-engineering-v1` and push. It is a plain fast-forward and changes no dataset. Do it only now, while no pipeline run is in progress. The M3 branch does not contain it and does not need it.
 4. **Publish the M3 branch:** in GitHub Desktop switch the current branch to `data/m3-ledger-engineering-v2` and click **Publish branch**. One push; it already contains all evidence and the checkpoint.
 5. **Dry run on GitHub.** Actions → **M2 pipeline** → *Run workflow*: branch `main`, **mode = dry-run**, **ledger = m3**. Expected: green; the run summary shows the annual and the quarterly dataset built, `independent check: no problems found (annual and quarterly)`, `gate passed: True`; the branches on GitHub do not move. **Stop here and tell me the result** (or just that it is green; I will verify it from the logs).
-6. **First M3 publish.** Actions → **M2 pipeline** → *Run workflow*: **mode = publish**, **ledger = m3**. Expected: green; the M3 branch gets a verified record (`data/PUBLICATION.json` now lists the v2 folders, `UNVERIFIED_M3_SEED.md` is gone) and `status/m3-pipeline` appears with a heartbeat. Run it a second time: it captures nothing and its dataset fingerprints are identical to the first run's. (The verified pointer may still advance by one version, because the ledger records every fetch in `fetch_manifest.csv` and the engine republishes when the ledger tree changes; only time-dependent fields such as filing ages differ. Rehearsed 2026-12-04.)
+   *Done 2026-12-05 (run 47455768869 on `9646e21`), but SUPERSEDED for publication by the fix below: a dry run proves only the code it ran.*
+
+   **Update 2026-12-05: pipeline fix `214a504` (TTM window flag).** Local `main` moved one commit ahead of GitHub: the TTM window flag now also covers quarters whose
+   independent check failed at the original vintage, and the independent checker re-derives that rule (record: section 6). Values do not change; about 220 more
+   TTM rows are listed in `unreliable_inputs.csv`. Because the publish runs the code on GitHub's `main`, do 5a and 5b before step 6:
+
+   5a. **Push `main` with GitHub Desktop.** Current branch `main`, *Push origin*: exactly one new commit, `214a504`. Push nothing else: not
+   `feature/mvp-end-to-end` (the research platform, which waits for its own approval) and not `fix/m3-ttm-window-original-vintage` (already contained in
+   `main`). Wait for the **CI** workflow to go green on `214a504`.
+
+   5b. **Fresh dry run on the fixed code.** Actions → **M2 pipeline** → *Run workflow*: branch `main`, **mode = dry-run**, **ledger = m3**. Expected, in the run
+   summary: `source commit: 214a504`, `gate passed: True`, `independent checkers: no problems found (annual and quarterly)`, 100 companies; quarterly and TTM row
+   counts as the earlier dry run (88,985 / 49,797) unless new filings arrived; `unreliable_inputs.csv` about 220 rows more than dry run #4's 2,127 (about 2,347,
+   plus or minus what new filings bring). The branches on GitHub do not move. **Stop and send me the run link**; I verify it from the API and the summary before
+   step 6. If it is red, do not publish: send the link.
+6. **First M3 publish** (only after 5a and 5b are green and verified). Actions → **M2 pipeline** → *Run workflow*: **mode = publish**, **ledger = m3**. Expected: green; the M3 branch gets a verified record (`data/PUBLICATION.json` now lists the v2 folders, `UNVERIFIED_M3_SEED.md` is gone) and `status/m3-pipeline` appears with a heartbeat. Run it a second time: it captures nothing and its dataset fingerprints are identical to the first run's. (The verified pointer may still advance by one version, because the ledger records every fetch in `fetch_manifest.csv` and the engine republishes when the ledger tree changes; only time-dependent fields such as filing ages differ. Rehearsed 2026-12-04.)
 7. **Watchdog.** Actions → **M2 pipeline watchdog** → *Run workflow*, **ledger = m3**: expected "OK".
 8. **Independent verification of the real M3 remote (me).** After step 7 I run, on fresh clones of `data/m3-ledger-engineering-v2`, `status/m3-pipeline` and `main`, with the GitHub run list: `LEDGER_FOLDER=ledger_engineering_v2 python -I verification/m3_independent_remote_check.py <data> <status> <main> <github_runs.json>` and the two dataset checkers. The remote check requires an M3 verified record (`folders`, the canonical M3 scope, the complete quarterly inventory), binds every M3 heartbeat and the verified record to their GitHub run by id (runs are titled with their ledger), finds the publisher by run id (the second, no-change run of step 6 is not mistaken for it), and separates data-integrity problems from run-health warnings. The run list it needs has one entry per run ATTEMPT (a re-run keeps the run id and increments the attempt): `gh api repos/<owner>/<repo>/actions/runs/<id>/attempts/<n>` with its jobs (`.../attempts/<n>/jobs`): id, name, display_title, run_attempt, head_sha, head_branch, conclusion, created_at, jobs. A lease left held by a cancelled run, and a publisher without a FINISHED heartbeat, are warnings; a restore may restore an earlier restore (the chain is followed to the publishing run). It was run in the 2026-12-04 rehearsal (section 6). Report follows.
 
@@ -90,6 +105,12 @@ The ruleset forbids deleting or force-pushing every pipeline branch.
   6. **Recovery:** `restore-local --to-version 1` (the inherited M2 record) was refused; `--to-version 2` produced verified v4 restoring v2, pushed as a fast-forward; the remote check then passed with no problems.
   7. **The M2 data branch (`c31e3e4`) and the M2 status branch (`d193546`) were byte-identical before and after every step.**
 * **Tests:** full suite **858 passed, 1 skipped** (Python 3.9 locally; GitHub CI runs 3.12).
+* **Update 2026-12-05, `main` = `214a504` (local, one commit ahead of GitHub `9646e21`):** the TTM window fix (`quarterly.py` window rule, independent checker
+  re-derives it, regression tests in `tests/test_quarterly.py` and `tests/test_m3_independent_check.py`). Offline rebuild of the seed ledger as of
+  2026-12-01T15:25:28Z: `unreliable_inputs.csv` 2,127 -> 2,347 (+220 TTM rows at 42 companies), `quarterly.csv` byte-identical, `ttm.csv` changes only the
+  flags of those rows; the new checker passes the fixed build and fails the unfixed one. Dry run #4 (`9646e21`) therefore no longer covers the code to be
+  published: steps 5a-5b in section 3. The research platform (`feature/mvp-end-to-end`) already applied the same rule on the consumer side and is
+  unaffected (it now finds nothing extra to flag).
 * **Still not exercised (needs the real GitHub):** the workflow runs themselves (`run-name`, `GITHUB_RUN_ID`/`GITHUB_RUN_ATTEMPT` set by Actions), the push through GitHub Desktop, the ruleset edit, and a run list fetched from the GitHub API.
 
 ## 7. Revenue conflicts and unreliable inputs (for M4 and M5)
