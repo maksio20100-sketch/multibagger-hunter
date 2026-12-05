@@ -1,7 +1,12 @@
 {
- "checkpoint_version": 2,
- "ledger_tree_sha256": "88393fe1d6efaf821f10b5ccb69eed091072fc7830db68640a3b8465073eb6f8",
- "published_utc": "2026-12-01T15:25:24Z",
- "run_id": "publish-20261201T152429Z",
- "verified_version": 1
+ "checkpoint_version": 4,
+ "folders": {
+  "annual": "annual_engineering_v1",
+  "ledger": "ledger_engineering_v2",
+  "quarterly": "quarterly_engineering_v1"
+ },
+ "ledger_tree_sha256": "9a315157e55afb354392136cd26bde52571be235f088dfdd4782b2b313a56bb6",
+ "published_utc": "2026-12-05T03:42:31Z",
+ "run_id": "publish-20261205T033801Z",
+ "verified_version": 2
 }

@@ -1,10 +1,10 @@
 {
- "as_of_utc": "2026-12-01T15:25:28Z",
+ "as_of_utc": "2026-12-05T03:40:06Z",
  "basis": "acceptance",
  "basis_meaning": "a fact is visible once its filing was ACCEPTED (acceptance time), versions first seen after the seed are never visible before they were observed",
- "built_utc": "2026-12-01T15:25:29Z",
+ "built_utc": "2026-12-05T03:40:08Z",
  "code": {
-  "code_commit": "e0b8e4e",
+  "code_commit": "7797fb8",
   "data_dirty": "false",
   "dirty_basis": "source_files_only",
   "source_dirty": "false",
@@ -18,12 +18,12 @@
   "python": "3.12.16",
   "sha256": "8506943e662ee3cdb470beaf830f4a5d82625243f8643962673f18aa2088b9ea"
  },
- "excluded_facts_without_acceptance_time": 499,
+ "excluded_facts_without_acceptance_time": 1609,
  "format": "annual_dataset v1",
  "inputs": {
   "freshness_policy_id": "FP-1",
   "freshness_policy_sha256": "0e9550865d0ec8055a5af2ba46171cff15de51cab82240bc30ecbb903c4fd1bc",
-  "ledger_tree_sha256": "c5de33a8ab64b2ef81a4a73550e8f89c29ff862ac2883e9b17b319ae8b3b0dda",
+  "ledger_tree_sha256": "b8d6db24b2b50cd12d28ccc3cf0e1e1b85c59035a5f20e194cd3739de1716251",
   "scope_id": "m2-scope-1",
   "scope_sha256": "2a180466b7af9128c3f43d62269ed2c99f287604417df8dc2884beb51461d35c",
   "seed_snapshot_id": "20261129T225528Z",
@@ -42,7 +42,7 @@
  "outputs": {
   "annual.csv": "89d354ffa95c29bdfbbc73f8a5373a5dcebc7aa5864e56a5b0c352bb3c7f486b",
   "issues.csv": "ac0cad483a330e4803d5455c672ed4ab5aee290186def609a28dcc4a8d9c0fa2",
-  "quality.csv": "76f17b27b7ee7edb3163c571001b853cbb1b80c265a784cc5ff51fdb1e5492ff"
+  "quality.csv": "8bb7e5e7059b9e085328d871b4dbe80366d42688a4381be4b8d0e29697a44554"
  },
  "revenue_code_counts": {
   "AMBIGUOUS": 41,

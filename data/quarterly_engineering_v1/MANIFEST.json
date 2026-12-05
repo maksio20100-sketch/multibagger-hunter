@@ -1,9 +1,9 @@
 {
- "as_of_utc": "2026-12-01T15:25:28Z",
+ "as_of_utc": "2026-12-05T03:40:06Z",
  "basis": "acceptance",
- "built_utc": "2026-12-01T16:25:19Z",
+ "built_utc": "2026-12-05T03:40:26Z",
  "check_counts": {
-  "INDEPENDENT_AGREE": 9423,
+  "INDEPENDENT_AGREE": 9432,
   "INDEPENDENT_AGREE_AT_ORIGINAL_VINTAGE": 1054,
   "INDEPENDENT_DISAGREE": 318,
   "INDEPENDENT_DISAGREE_AT_ORIGINAL_VINTAGE": 281,
@@ -16,32 +16,32 @@
   "STATEMENT_ONLY": 4
  },
  "code": {
-  "code_commit": "7aea4c8",
+  "code_commit": "7797fb8",
   "data_dirty": "false",
   "dirty_basis": "source_files_only",
-  "source_dirty": "true",
-  "source_dirty_paths": "fiscal_calendar.py;ledger_seed.py;m3_seed.py;quarterly.py;quarterly_dataset.py;quarterly_freshness.py;scripts/m3_regression.py;scripts/quarterly.py;scripts/seed_ledger_m3.py;statement_check.py"
+  "source_dirty": "false",
+  "source_dirty_paths": ""
  },
  "code_counts": {
   "CONCEPT_INCOMPATIBLE": 46,
-  "DEBT_NOT_REPORTED": 1956,
-  "DEBT_PARTIAL": 589,
+  "DEBT_NOT_REPORTED": 1958,
+  "DEBT_PARTIAL": 590,
   "DEBT_R1": 606,
-  "DEBT_R2": 1630,
+  "DEBT_R2": 1632,
   "DEBT_R3": 465,
   "DEBT_R4": 376,
-  "NOT_REPORTED": 7224,
+  "NOT_REPORTED": 7234,
   "Q4_DERIVED": 5370,
   "Q4_NOT_DERIVABLE": 1209,
   "Q4_NOT_REPORTED": 2058,
   "Q_CONFLICT": 100,
   "Q_DERIVED_FROM_STATEMENT": 2,
-  "Q_FROM_YTD": 5123,
-  "Q_MISSING": 5656,
-  "Q_REPORTED": 27413,
+  "Q_FROM_YTD": 5130,
+  "Q_MISSING": 5661,
+  "Q_REPORTED": 27436,
   "Q_RESOLVED_BY_STATEMENT": 2,
-  "REPORTED": 24424,
-  "REPORTED_AT_COVER_DATE": 4666
+  "REPORTED": 24440,
+  "REPORTED_AT_COVER_DATE": 4670
  },
  "companies": 100,
  "companies_with_issues": 0,
@@ -49,16 +49,16 @@
   "CURRENT": 100
  },
  "environment": {
-  "packages": 45,
-  "platform": "macOS-27.2.1-arm64-arm-64bit",
-  "python": "3.9.6",
-  "sha256": "33e15273479ce41bbf701c7dac95cab89f20c676142e8182b990542816098bc2"
+  "packages": 12,
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+  "python": "3.12.16",
+  "sha256": "8506943e662ee3cdb470beaf830f4a5d82625243f8643962673f18aa2088b9ea"
  },
  "format": "quarterly_dataset v1",
  "inputs": {
   "freshness_policy_id": "FP-2",
   "freshness_policy_sha256": "f18fa46377c736e4e423b80426a24259f20806dc6dccc5edb417737600da4dd7",
-  "ledger_tree_sha256": "0aa95fd76affa3270c65eecb66e3e4fcb8cc0edc2f05b9e24f4a2b57266cdbaf",
+  "ledger_tree_sha256": "b8d6db24b2b50cd12d28ccc3cf0e1e1b85c59035a5f20e194cd3739de1716251",
   "scope_id": "m3-scope-1",
   "scope_sha256": "77073b2b6688a05c2758f3c9138265a2e5bdf197f075211c029430fcd14b6bf7",
   "seed_snapshot_id": "20261129T225528Z",
@@ -74,24 +74,30 @@
  ],
  "origin_meaning": "RECONSTRUCTED = placed in time from one later observation by acceptance time (NOT verified point-in-time data); OBSERVED = first seen by a later real observation",
  "outputs": {
-  "calendar.csv": "d5e79908236a6576db564a8f4a9206237ec603b1715100fd81351e108aab9c29",
-  "checks.csv": "b864db142105ee78bf5ee192a8e39ac4639af6f62343194988d6b94064fbb9fd",
-  "freshness.csv": "93bd7045bb73d7bb552a719f5c578f07c69d9de02c757f246fb68d5b10684748",
+  "calendar.csv": "f758610629fe0b0ca4d7362bbae7cb173d30820dde1582033593575bb4757013",
+  "checks.csv": "28668bdda6dfdd1adb843878ed1291ef68e64a093104e35c946e2150e551ff09",
+  "freshness.csv": "2de3d41be767d93dc14f6f900b670d71be14b3b94977845b5025176854925388",
   "issues.csv": "ac0cad483a330e4803d5455c672ed4ab5aee290186def609a28dcc4a8d9c0fa2",
-  "quarterly.csv": "533cc3351f23ee3c8730515f897a9889a20d986ff0ab7091bdea9034474b86b8",
-  "ttm.csv": "cf265b59b87d395cf013e03d75a81331f8acea15c3e87455ce5fb651f94d77af"
+  "quarterly.csv": "0299a349e1cc68c8674fd57463b8cae00ad1f881eb1cfa7614cc2110d76a3eb0",
+  "ttm.csv": "e08334c1137b33d6a84bf6d62018dad165bfcf7766a566a8b6f7143b80cf8c95",
+  "unreliable_inputs.csv": "c80686f8fdd0b1f15346e3ee12c7e5d83d8ac4910fd1a42382e55998b35c5973"
  },
- "quarterly_rows": 88915,
+ "quarterly_rows": 88985,
+ "reliability_counts": {
+  "VALUE_KEPT_CHECK_DISAGREES": 599,
+  "VALUE_KEPT_WINDOW_CONFLICT": 927,
+  "VALUE_WITHHELD_CONFLICT": 821
+ },
  "ttm_code_counts": {
   "CONCEPT_INCOMPATIBLE": 356,
-  "NOT_ADDITIVE": 11058,
+  "NOT_ADDITIVE": 11066,
   "TTM_CALENDAR_BREAK": 189,
   "TTM_CONFLICT": 721,
-  "TTM_FY_PLUS_YTD_DELTA": 19603,
+  "TTM_FY_PLUS_YTD_DELTA": 19625,
   "TTM_FY_REPORTED": 7508,
-  "TTM_NOT_AVAILABLE": 10326
+  "TTM_NOT_AVAILABLE": 10332
  },
- "ttm_rows": 49761,
+ "ttm_rows": 49797,
  "unclassified_facts": 6781,
  "universe_note": "Nov-2026 engineering universe: NOT survivorship-bias-free, NOT for backtesting"
 }

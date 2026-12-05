@@ -1,0 +1,22 @@
+{
+ "checkpoint_version": 4,
+ "details": {
+  "code_commit": "7797fb8",
+  "dataset": {
+   "annual.csv": "89d354ffa95c29bdfbbc73f8a5373a5dcebc7aa5864e56a5b0c352bb3c7f486b",
+   "issues.csv": "ac0cad483a330e4803d5455c672ed4ab5aee290186def609a28dcc4a8d9c0fa2",
+   "quarterly/issues.csv": "ac0cad483a330e4803d5455c672ed4ab5aee290186def609a28dcc4a8d9c0fa2",
+   "quarterly/quarterly.csv": "0299a349e1cc68c8674fd57463b8cae00ad1f881eb1cfa7614cc2110d76a3eb0",
+   "quarterly/ttm.csv": "e08334c1137b33d6a84bf6d62018dad165bfcf7766a566a8b6f7143b80cf8c95",
+   "quarterly/unreliable_inputs.csv": "c80686f8fdd0b1f15346e3ee12c7e5d83d8ac4910fd1a42382e55998b35c5973"
+  },
+  "github_run_attempt": "1",
+  "github_run_id": "47474298684",
+  "outcome": "CHANGES_CAPTURED",
+  "run_id": "publish-20261205T033801Z"
+ },
+ "lease_version": 9,
+ "run_id": "publish-20261205T033801Z",
+ "verified_utc": "2026-12-05T03:42:34Z",
+ "version": 2
+}
