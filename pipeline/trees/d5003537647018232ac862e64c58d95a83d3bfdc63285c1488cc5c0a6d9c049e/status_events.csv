@@ -1,0 +1,5 @@
+utc,run_id,cik,event,detail
+2026-12-05T03:38:31Z,publish-20261205T033801Z,0000078239,CAPTURED,"{""missing"": 0, ""new_or_changed"": 1, ""new_pages"": 1}"
+2026-12-05T03:38:33Z,publish-20261205T033801Z,0000109198,CAPTURED,"{""missing"": 0, ""new_or_changed"": 1, ""new_pages"": 1}"
+2026-12-05T03:38:37Z,publish-20261205T033801Z,0000744187,CAPTURED,"{""missing"": 0, ""new_or_changed"": 1, ""new_pages"": 1}"
+2026-12-05T03:38:57Z,publish-20261205T033801Z,0001067294,CAPTURED,"{""missing"": 0, ""new_or_changed"": 1, ""new_pages"": 1}"

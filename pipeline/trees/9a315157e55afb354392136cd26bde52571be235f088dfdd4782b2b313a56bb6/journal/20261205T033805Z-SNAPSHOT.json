@@ -1,0 +1,18 @@
+{
+ "evidence_sha256": [],
+ "ops": [
+  {
+   "appended_sha256": "96479c8c1c91eba4715c0b6adc7bd95f7e86acc6ade078f56f84bbe3ed671253",
+   "appended_size": 185,
+   "path": "snapshots.csv",
+   "post_sha256": "b0445f22eff52c4166f9faf3acd18e33fe5f2c501bcf649ce39bee8b064293aa",
+   "post_size": 1047,
+   "pre_exists": true,
+   "pre_sha256": "037f19b80d895be0d297c8a432502c6ee412261855d45eccaaba169981766703",
+   "pre_size": 862
+  }
+ ],
+ "prepared_seq": 106,
+ "prepared_utc": "2026-12-05T03:39:39Z",
+ "txn_id": "20261205T033805Z-SNAPSHOT"
+}
