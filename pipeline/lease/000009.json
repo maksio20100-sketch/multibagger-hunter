@@ -1,0 +1,9 @@
+{
+ "acquired_utc": "2026-12-05T03:42:24Z",
+ "expires_utc": "2026-12-05T06:42:24Z",
+ "holder": "publish-20261205T033801Z",
+ "renewal_of": 8,
+ "state": "held",
+ "takeover_of": null,
+ "version": 9
+}
